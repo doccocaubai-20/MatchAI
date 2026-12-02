@@ -1,0 +1,5794 @@
+import type {
+  ApiResponses,
+  Habit,
+  House,
+  Match,
+  Plan,
+  Profile,
+  RoomListing,
+  ExtractedProfileResponse,
+  SimulationItem,
+  SimulationAnswerItem,
+  SimulationMediationResult,
+  SimulationState,
+  AgreementClause,
+  AgreementDocDto,
+  AgreementState,
+  AssistantSource,
+  AssistantSearchResultItem,
+  AssistantInvitePreview,
+  AssistantMessageDraft,
+  AssistantListingDraft,
+  VerificationDocumentType,
+} from "./api-types.js";
+import { scenarios, type LifestyleAnswers } from "./cohabitation.js";
+import { SCHOOL_CAMPUSES, HOMETOWNS, FORMER_HOMETOWNS, NO_SCHOOL, OTHER_SCHOOL, catalogSchool, catalogHometown, schoolCampus } from "./profile-catalog.js";
+import { SCORE_WEIGHTS, roundEven } from "./match-score.js";
+import {
+  landingState,
+  renderLandingPage,
+  renderPrivacyPage,
+  bindLandingBehaviors,
+  cleanupLandingEffects,
+} from "./landing.js";
+
+type PublicView = "landing" | "auth" | "privacy";
+type AuthMode = "login" | "register" | "forgot" | "reset";
+
+const PUBLIC_ALIAS_PATHS = new Set([
+  "/dang-nhap",
+  "/login",
+  "/dang-ky",
+  "/register",
+  "/quen-mat-khau",
+  "/forgot-password",
+  "/dat-lai-mat-khau",
+  "/reset-password",
+  "/quyen-rieng-tu",
+  "/privacy",
+  "/tin-o-ghep",
+]);
+
+function resolvePublicRouteFromUrl(): {
+  view: PublicView;
+  mode: AuthMode;
+  resetToken: string;
+} {
+  const url = new URL(location.href);
+  const path = url.pathname.replace(/\/+$/, "").toLowerCase();
+  const params = url.searchParams;
+  const resetToken =
+    params.get("token")?.trim() ||
+    params.get("reset_token")?.trim() ||
+    "";
+  if (
+    params.get("quyen-rieng-tu") === "1" ||
+    path === "/quyen-rieng-tu" ||
+    path === "/privacy"
+  ) {
+    return { view: "privacy", mode: "login", resetToken: "" };
+  }
+  if (
+    params.get("auth") === "reset" ||
+    params.has("reset_token") ||
+    path === "/dat-lai-mat-khau" ||
+    path === "/reset-password"
+  ) {
+    return { view: "auth", mode: "reset", resetToken };
+  }
+  if (
+    params.get("auth") === "forgot" ||
+    path === "/quen-mat-khau" ||
+    path === "/forgot-password"
+  ) {
+    return { view: "auth", mode: "forgot", resetToken: "" };
+  }
+  if (
+    params.get("register") === "1" ||
+    params.get("auth") === "register" ||
+    path === "/dang-ky" ||
+    path === "/register"
+  ) {
+    return { view: "auth", mode: "register", resetToken: "" };
+  }
+  if (
+    params.get("auth") === "login" ||
+    path === "/dang-nhap" ||
+    path === "/login"
+  ) {
+    return { view: "auth", mode: "login", resetToken: "" };
+  }
+  return { view: "landing", mode: "login", resetToken: "" };
+}
+
+const initialPublicRoute = resolvePublicRouteFromUrl();
+
+const $ = <T extends Element = HTMLElement>(selector: string) =>
+  document.querySelector<T>(selector);
+const esc = (x: unknown) =>
+  String(x ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+const fmt = (n: number) => Number(n || 0).toLocaleString("vi-VN");
+const money = (n: number) => fmt(n) + "đ";
+const date = (t: number) =>
+  new Date(t * 1000).toLocaleDateString("vi-VN", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+const ago = (t: number) => {
+  let h = Math.max(0, Math.floor((Date.now() / 1000 - t) / 3600));
+  return h < 1
+    ? "Vừa cập nhật"
+    : h < 24
+      ? `${h} giờ trước`
+      : `${Math.floor(h / 24)} ngày trước`;
+};
+const titlemap = {
+  home: "Tổng quan",
+  setup: "Thiết lập hồ sơ",
+  discover: "Khám phá",
+  listings: "Tin ở ghép",
+  "listing-detail": "Chi tiết tin ở ghép",
+  "my-listing": "Tin của tôi",
+  saved: "Hồ sơ đã lưu",
+  inbox: "Kết nối",
+  house: "Góc sống chung",
+  referral: "Giới thiệu bạn bè",
+  plans: "Gói dịch vụ",
+  support: "Trung tâm hỗ trợ",
+  ticket: "Hỗ trợ chi tiết",
+  chat: "Trò chuyện",
+  "house-detail": "Góc sống chung",
+  profile: "Hồ sơ cá nhân",
+  settings: "Cài đặt",
+  admin: "Quản trị",
+};
+type Page = keyof typeof titlemap;
+const traits: {
+  k: Habit;
+  name: string;
+  question: string;
+  options: readonly string[];
+}[] = [
+  {
+    k: "sleep",
+    name: "Giờ giấc sinh hoạt",
+    question: "Trong 4 tuần qua, ngày thường bạn hay đi ngủ vào khung giờ nào?",
+    options: ["Trước 22 giờ", "22 giờ đến trước 23 giờ", "23 giờ đến trước 0 giờ", "0 giờ đến trước 1 giờ", "Từ 1 giờ trở đi"],
+  },
+  {
+    k: "clean",
+    name: "Thói quen gọn gàng",
+    question: "Những lần nấu ăn gần đây, bạn thường dọn phần mình khi nào?",
+    options: ["Từ ba ngày sau hoặc khi cần dùng lại", "Khoảng hai ngày sau", "Vào ngày hôm sau", "Muộn hơn trong cùng ngày", "Ngay sau khi dùng"],
+  },
+  {
+    k: "guests",
+    name: "Tần suất có khách",
+    question: "Nhìn lại tháng vừa qua, bạn thường mời bạn bè hoặc người thân đến nhà bao lâu một lần?",
+    options: ["Hầu như không mời", "Khoảng một lần mỗi tháng", "Khoảng hai đến ba lần mỗi tháng", "Khoảng một lần mỗi tuần", "Vài lần mỗi tuần trở lên"],
+  },
+  {
+    k: "pets",
+    name: "Sinh hoạt với thú cưng",
+    question: "Thú cưng xuất hiện trong sinh hoạt ở nhà của bạn thường xuyên đến mức nào?",
+    options: ["Không có thú cưng ở nhà", "Hiếm khi, chẳng hạn có khách mang đến", "Thỉnh thoảng trông giúp thú cưng", "Thú cưng ở nhà vài ngày mỗi tuần", "Thú cưng sống cùng nhà hằng ngày"],
+  },
+];
+function svg(d: string, size = 19): string {
+  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle">${d}</svg>`;
+}
+
+const svgPaths: Record<string, string> = {
+  home: '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
+  discover: '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>',
+  listings: '<rect width="16" height="20" x="4" y="2" rx="2" ry="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01"/><path d="M16 6h.01"/><path d="M8 10h.01"/><path d="M16 10h.01"/><path d="M8 14h.01"/><path d="M16 14h.01"/>',
+  saved: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+  inbox: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  house: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  referral: '<polyline points="20 12 20 22 4 22 4 12"/><rect width="20" height="5" x="2" y="7"/><line x1="12" x2="12" y1="22" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/>',
+  plans: '<rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/>',
+  support: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" x2="12.01" y1="17" y2="17"/>',
+  profile: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/>',
+  admin: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  check: '<polyline points="20 6 9 17 4 12"/>',
+  alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+  spark: '<path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>',
+  more: '<circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  menu: '<line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/>',
+  mail: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+  send: '<line x1="22" x2="11" y1="2" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
+  filter: '<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
+  arrowRight: '<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>',
+  search: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+  checkCircle: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>',
+  sliders: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+  bookmark: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
+  bookmarkFilled: '<path fill="currentColor" d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
+  info: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
+  plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+  wallet: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+  scale: '<path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/>',
+  swap: '<path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>',
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  share: '<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" x2="12" y1="2" y2="15"/>',
+  loader: '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
+  close: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+  assistantPerson: '<circle cx="12" cy="9" r="3.4" fill="rgba(255,255,255,0.2)"/><path d="M5.5 20.8c.8-3.3 3.4-4.8 6.5-4.8s5.7 1.5 6.5 4.8"/><path d="M5.5 11.2v-.7a6.5 6.5 0 0 1 13 0v.7"/><rect x="3.5" y="10.4" width="2" height="3.6" rx="1" fill="currentColor"/><rect x="18.5" y="10.4" width="2" height="3.6" rx="1" fill="currentColor"/><path d="M19.2 14c0 1.2-1.2 1.8-3.2 1.9"/>'
+};
+
+const icons = {
+  home: svg(svgPaths.home),
+  discover: svg(svgPaths.discover),
+  saved: svg(svgPaths.saved),
+  inbox: svg(svgPaths.inbox),
+  house: svg(svgPaths.house),
+  referral: svg(svgPaths.referral),
+  plans: svg(svgPaths.plans),
+  support: svg(svgPaths.support),
+  profile: svg(svgPaths.profile),
+  settings: svg(svgPaths.settings),
+  admin: svg(svgPaths.admin),
+};
+const conversationStarters = [
+  {
+    label: "Ngân sách",
+    text: "Bạn dự kiến chi bao nhiêu mỗi tháng, tính cả tiền phòng và điện nước?",
+  },
+  {
+    label: "Lịch sinh hoạt",
+    text: "Bạn thường về nhà và đi ngủ lúc mấy giờ? Có điều gì bạn muốn thống nhất trước khi ở chung không?",
+  },
+  {
+    label: "Thời điểm chuyển",
+    text: "Bạn muốn chuyển vào khoảng ngày nào? Bạn đã có phòng hay muốn cùng tìm phòng?",
+  },
+] as const;
+const adminSections = {
+  users: "Người dùng",
+  student: "Xác minh giấy tờ",
+  risks: "Cảnh báo rủi ro",
+  tickets: "Hỗ trợ",
+  reports: "Báo cáo",
+  plans: "Nâng cấp",
+  rewards: "Giới thiệu",
+  results: "Kết quả",
+} as const;
+type AdminSection = keyof typeof adminSections;
+const inviteDeclineReasons: Record<string, string> = {
+  sleep: "Giờ giấc sinh hoạt",
+  clean: "Mức độ sạch sẽ, dọn dẹp",
+  guests: "Dẫn bạn bè/khách về phòng",
+  pets: "Nuôi thú cưng",
+  noise: "Tiếng ồn / không gian yên tĩnh",
+  budget: "Ngân sách không phù hợp",
+  area: "Khu vực không thuận tiện",
+  move_time: "Thời gian chuyển vào không khớp",
+  found_someone: "Đã tìm được người ở ghép",
+  not_feeling: "Chưa thấy phù hợp",
+  other: "Lý do khác",
+};
+const assistanceTitles = {
+  bio: "Viết lời giới thiệu",
+  match: "Giải thích độ phù hợp",
+  starter: "Soạn lời mở đầu",
+  questions: "Chuẩn bị trước khi xem phòng",
+} as const;
+type AssistanceTask = keyof typeof assistanceTitles;
+type AiResult = { text: string; source: "model" | "rules" };
+type AiDraft = {
+  task: AssistanceTask;
+  pending: boolean;
+  result?: AiResult;
+  error?: string;
+};
+
+interface ViewState {
+  me: ApiResponses["/me"] | null;
+  page: Page;
+  area: string;
+  search: string;
+  hometownFilter: string;
+  maxBudget: number;
+  showOther: boolean;
+  verifiedOnly: boolean;
+  discoverSort: "match" | "newest";
+  discover: ApiResponses["/discover"] | null;
+  recommendations: ApiResponses["/discover"] | null;
+  compareIds: Set<string>;
+  setupStep: number;
+  setupError: string;
+  savedProfiles: ApiResponses["/discover"] | null;
+  invites: ApiResponses["/invites"] | null;
+  inboxFilter: "all" | "attention" | "accepted";
+  activity: ApiResponses["/activity"] | null;
+  houses: House[];
+  houseId: string | null;
+  house: ApiResponses["/household"] | null;
+  chat: ApiResponses["/messages"] | null;
+  chatId: string | null;
+  chatDrafts: Map<string, string>;
+  viewingQuestions: Map<string, AiResult>;
+  sendingChats: Set<string>;
+  simulation: SimulationState | null;
+  simStarting: boolean;
+  simSubmitting: boolean;
+  simDraftAnswers: Record<number, number>;
+  simDraftNotes: Record<number, string>;
+  agreement: AgreementState | null;
+  agreementGenerating: boolean;
+  agreementSigning: boolean;
+  agreementEditingIdx: number | null;
+  agreementAdding: boolean;
+  referrals: ApiResponses["/referrals"] | null;
+  plans: ApiResponses["/plans"] | null;
+  admin: ApiResponses["/admin/overview"] | null;
+  adminUsers: ApiResponses["/admin/users"] | null;
+  inviteFeedbackStats: ApiResponses["/admin/invite-feedback-stats"] | null;
+  adminSection: AdminSection;
+  adminUserFilter: { q: string; status: string; page: number };
+  verification: ApiResponses["/student-verification"] | null;
+  verificationQueue: ApiResponses["/admin/student-verifications"] | null;
+  support: ApiResponses["/support"] | null;
+  ticket: ApiResponses["/ticket"] | null;
+  ticketId: string | null;
+  dialog: { type: string; id?: string; plan?: Plan; ai?: AiDraft; reasons?: string[] } | null;
+  publicView: PublicView;
+  loginMode: AuthMode;
+  resetToken: string;
+  forgotNotice: string;
+  forgotDelivery: "email" | "console" | "unavailable" | "";
+  resetStatusMessage: string;
+  resetStatusError: boolean;
+  authNotice: string;
+  googleEnabled: boolean;
+  mobile: boolean;
+  profileDraft: Profile | null;
+  lifestyleDraft: LifestyleAnswers;
+  busy: boolean;
+  listingId: string | null;
+  listingReturn: string | null;
+  listingDetail: RoomListing | null;
+  listingResults: { listings: RoomListing[]; has_more: boolean } | null;
+  homeListings: RoomListing[] | null;
+  listingFilters: { kind: string; q: string; max_price: string; offset: number };
+  myListing: RoomListing | null;
+  listingLoading: boolean;
+  listingError: string;
+  aiExtractText: string;
+  aiExtractConsent: boolean;
+  aiExtractLoading: boolean;
+  aiExtractError: string;
+  aiExtractRemoved: string[];
+  aiExtractSource: "model" | "rules" | null;
+  aiExtracted: ExtractedProfileResponse | null;
+  profileTab: "basics" | "habits" | "lifestyle" | "verification";
+  studentCardPreview: string | null;
+}
+const S: ViewState = {
+  me: null,
+  page: "home",
+  area: "",
+  search: "",
+  hometownFilter: "",
+  maxBudget: 0,
+  showOther: false,
+  verifiedOnly: false,
+  discoverSort: "match",
+  discover: null,
+  recommendations: null,
+  homeListings: null,
+  compareIds: new Set(),
+  setupStep: 0,
+  setupError: "",
+  savedProfiles: null,
+  invites: null,
+  inboxFilter: "all",
+  activity: null,
+  houses: [],
+  houseId: null,
+  house: null,
+  chat: null,
+  chatId: null,
+  chatDrafts: new Map(),
+  viewingQuestions: new Map(),
+  sendingChats: new Set(),
+  simulation: null,
+  simStarting: false,
+  simSubmitting: false,
+  simDraftAnswers: {},
+  simDraftNotes: {},
+  agreement: null,
+  agreementGenerating: false,
+  agreementSigning: false,
+  agreementEditingIdx: null,
+  agreementAdding: false,
+  referrals: null,
+  plans: null,
+  admin: null,
+  adminUsers: null,
+  inviteFeedbackStats: null,
+  adminSection: "users",
+  adminUserFilter: { q: "", status: "all", page: 1 },
+  verification: null,
+  verificationQueue: null,
+  support: null,
+  ticket: null,
+  ticketId: null,
+  dialog: null,
+  publicView: initialPublicRoute.view,
+  loginMode: initialPublicRoute.mode,
+  resetToken: initialPublicRoute.resetToken,
+  forgotNotice: "",
+  forgotDelivery: "",
+  resetStatusMessage: "",
+  resetStatusError: false,
+  authNotice: "",
+  googleEnabled: false,
+  mobile: false,
+  profileDraft: null,
+  lifestyleDraft: {},
+  busy: false,
+  listingId: null,
+  listingReturn: null,
+  listingDetail: null,
+  listingResults: null,
+  listingFilters: { kind: "", q: "", max_price: "", offset: 0 },
+  myListing: null,
+  listingLoading: false,
+  listingError: "",
+  aiExtractText: "",
+  aiExtractConsent: true,
+  aiExtractLoading: false,
+  aiExtractError: "",
+  aiExtractRemoved: [],
+  aiExtractSource: null,
+  aiExtracted: null,
+  profileTab: "basics",
+  studentCardPreview: null,
+};
+const root = $("#root");
+let discoverRequest = 0;
+async function api<T = unknown>(
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  let response;
+  try {
+    response = await fetch("/api" + path, {
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        ...(options.headers || {}),
+      },
+      ...options,
+    });
+  } catch (e) {
+    throw Error(
+      "Không kết nối được máy chủ. Vui lòng mở website thông qua chương trình chạy máy chủ, không mở file HTML trực tiếp.",
+    );
+  }
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    body = {};
+  }
+  if (!response.ok) {
+    const msg = Array.isArray(body.detail)
+      ? body.detail.map((x: { msg: string }) => x.msg).join("; ")
+      : body.detail || "Yêu cầu không thành công.";
+    if (response.status === 401 && S.me) {
+      S.me = null;
+      S.chatDrafts.clear();
+      S.viewingQuestions.clear();
+      render();
+    }
+    throw Error(msg);
+  }
+  return body;
+}
+const send = <T = unknown>(path: string, data: object = {}, method = "POST") =>
+  api<T>(path, { method, body: JSON.stringify(data) });
+function notify(txt: string, bad = false) {
+  $("#toast").innerHTML =
+    `<div class="notification ${bad ? "bad" : ""}">${esc(txt)} <button aria-label="Đóng" onclick="document.querySelector('#toast').innerHTML=''">${svg(svgPaths.close, 14)}</button></div>`;
+  setTimeout(() => {
+    let t = $("#toast");
+    if (t) t.innerHTML = "";
+  }, 5500);
+}
+function setPage(page: Page, syncUrl = true) {
+  if (S.me && (page === "profile" || page === "setup"))
+    page = S.me.profile.profile_complete ? "profile" : "setup";
+  if (S.page === "setup" && page !== "setup") {
+    const form = $<HTMLFormElement>("#setup-form");
+    if (form) copySetupFields(formValues(form));
+  }
+  if (S.page !== page) S.compareIds.clear();
+  landingState.mobileMenuOpen = false;
+  S.page = page;
+  if (syncUrl) {
+    const url = new URL(location.href);
+    const before = url.href;
+    const path = url.pathname.replace(/\/+$/, "").toLowerCase();
+    if (PUBLIC_ALIAS_PATHS.has(path)) url.pathname = "/";
+    const value = page === "listings" ? "all" : page === "listing-detail" ? S.listingId : null;
+    if (value) url.searchParams.set("tin", value);
+    else url.searchParams.delete("tin");
+    url.searchParams.delete("auth");
+    url.searchParams.delete("register");
+    url.searchParams.delete("quyen-rieng-tu");
+    if (url.href !== before) history.pushState(null, "", url);
+  }
+  S.mobile = false;
+  S.dialog = null;
+  if (page === "profile") S.verification = null;
+  render();
+  window.scrollTo({ top: 0, behavior: "instant" });
+  return loadPage(page);
+}
+function button(
+  action: string,
+  label: string,
+  klass = "btn btn-primary",
+  attrs = "",
+) {
+  return `<button type="button" class="${klass}" data-action="${action}" ${attrs}>${label}</button>`;
+}
+function nav(page: string, label: string, icon: string, extra = "") {
+  return `<button class="navbtn ${S.page === page ? "active" : ""}" data-page="${page}"><span class="nav-ico">${icon}</span><span>${label}</span>${extra}</button>`;
+}
+function skeletonCards(count = 4, gridClass = "") {
+  return `<div class="card-grid ${gridClass}">${Array.from({ length: count }, () => `<article class="person-card skeleton-card" aria-hidden="true">
+    <div class="person-topline">
+      <div class="skeleton-box skeleton-avatar"></div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:6px"><div class="skeleton-box skeleton-line tall"></div><div class="skeleton-box skeleton-line short"></div></div>
+    </div>
+    <div class="skeleton-box" style="height:44px"></div>
+    <div class="skeleton-pill-row"><div class="skeleton-box skeleton-pill"></div><div class="skeleton-box skeleton-pill"></div></div>
+    <div class="skeleton-box skeleton-line"></div>
+    <div class="skeleton-box skeleton-line short"></div>
+    <div class="skeleton-box" style="height:38px;margin-top:auto"></div>
+  </article>`).join("")}</div>`;
+}
+function scoreRingSvg(score: number) {
+  const r = 21;
+  const c = 2 * Math.PI * r;
+  const clamped = Math.max(0, Math.min(100, Number(score) || 0));
+  const offset = c * (1 - clamped / 100);
+  const tier = clamped >= 88 ? "high" : clamped >= 70 ? "mid" : "low";
+  return `<div class="score-ring ${tier}" aria-label="Điểm phù hợp ${clamped} trên 100">
+    <svg viewBox="0 0 52 52" width="54" height="54" aria-hidden="true">
+      <circle class="score-ring-track" cx="26" cy="26" r="${r}"></circle>
+      <circle class="score-ring-fill" cx="26" cy="26" r="${r}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"></circle>
+    </svg>
+    <div class="score-ring-val"><strong>${clamped}</strong><span>điểm</span></div>
+  </div>`;
+}
+function hdr(kicker: string, heading: string, subtitle = "", action = "") {
+  return `<div class="intro"><div><div class="eyebrow">${kicker}</div><h1>${heading}</h1><p>${subtitle}</p></div>${action}</div>`;
+}
+function badge(s: ApiResponses["/invites"]["invites"][number]["status"]) {
+  return `<span class="chip ${esc(s)}">${{ pending: "Đang chờ", accepted: "Đã đồng ý", declined: "Đã từ chối", expired: "Quá hạn", cancelled: "Đã hủy" }[s] || esc(s)}</span>`;
+}
+function initials(n: string) {
+  const clean = String(n || "B").replace(/\[Demo\]|\(demo\)/gi, "").trim();
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (!parts.length) return "B";
+  return parts
+    .slice(-2)
+    .map((z) => z[0])
+    .join("")
+    .toUpperCase()
+    .slice(0, 2);
+}
+function avatar(name: string, variant = "") {
+  return `<div class="initial-avatar ${variant}">${esc(initials(name))}</div>`;
+}
+function dataEmpty(icon: string, h: string, p: string, action = "") {
+  return `<div class="empty"><div class="empty-symbol">${icon}</div><h3>${h}</h3><p>${p}</p>${action}</div>`;
+}
+function foot() {
+  return `<div class="page-foot">RoommateMatch · Điểm tương thích giúp bạn chọn người để trò chuyện. Hẹn gặp ở nơi công cộng và kiểm tra thông tin trước khi đặt cọc.</div>`;
+}
+function publicBanner() {
+  return "";
+}
+function mobileNavigation() {
+  const tabs = [
+    ["home", icons.home, "Tổng quan"],
+    ["discover", icons.discover, "Khám phá"],
+    ["listings", svg(svgPaths.listings), "Tin ở ghép"],
+    ["saved", icons.saved, "Đã lưu"],
+    ["inbox", icons.inbox, "Kết nối"],
+  ] as const;
+  const current = S.page === "chat" ? "inbox" : S.page === "setup" ? "home" : S.page === "listing-detail" || S.page === "my-listing" ? "listings" : S.page;
+  return `<nav class="mobile-navigation" aria-label="Điều hướng chính">${tabs.map(([page, icon, label]) =>
+    `<button type="button" data-page="${page}" ${current === page ? 'aria-current="page"' : ""}><span aria-hidden="true">${icon}</span>${label}</button>`).join("")}</nav>`;
+}
+function authRightContent() {
+  if (S.loginMode === "forgot") {
+    const devHint =
+      S.forgotDelivery === "console"
+        ? " Môi trường cục bộ chưa bật email (RESEND_API_KEY), hãy xem liên kết đặt lại trong terminal máy chủ."
+        : S.forgotDelivery === "email"
+          ? " Hãy kiểm tra hộp thư đến hoặc thư rác trong vài phút."
+          : "";
+    return `<div class="eyebrow" style="color:var(--brand);margin-bottom:6px">KHÔI PHỤC TÀI KHOẢN</div>
+      <h2>Quên mật khẩu</h2>
+      <p class="muted" style="margin-bottom:20px">Nhập email đã đăng ký để nhận liên kết đặt lại mật khẩu có hiệu lực trong 30 phút.</p>
+      ${S.forgotNotice ? `<div class="auth-notice info" role="status">
+        <div>${esc(S.forgotNotice)}${esc(devHint)}</div>
+        <div style="margin-top:10px">
+          <button type="button" class="auth-inline-link" data-action="auth-mode" data-value="reset">Đã có mã xác nhận? Nhập mật khẩu mới →</button>
+        </div>
+      </div>` : ""}
+      <form id="forgot-password-form">
+        <div class="field"><label for="forgot-email">Email đã đăng ký</label><input id="forgot-email" type="email" name="email" required autocomplete="email" placeholder="ban@example.com"></div>
+        <button class="btn btn-primary full" style="margin-top:14px" type="submit">Gửi yêu cầu đặt lại mật khẩu →</button>
+      </form>
+      <div class="form-switch" style="margin-top:18px">
+        <button type="button" data-action="auth-mode" data-value="reset">Đã có liên kết / mã xác nhận?</button>
+      </div>
+      <div class="form-switch" style="margin-top:10px">
+        <button type="button" data-action="auth-mode" data-value="login">← Quay lại đăng nhập</button>
+      </div>`;
+  }
+
+  if (S.loginMode === "reset") {
+    return `<div class="eyebrow" style="color:var(--brand);margin-bottom:6px">XÁC NHẬN MẬT KHẨU MỚI</div>
+      <h2>Đặt lại mật khẩu mới</h2>
+      <p class="muted" style="margin-bottom:20px">Nhập mật khẩu mới đủ mạnh và xác nhận lại để hoàn tất đặt lại mật khẩu.</p>
+      ${S.resetStatusMessage ? `<div class="auth-notice ${S.resetStatusError ? "warn" : "info"}" role="status">
+        <div>${esc(S.resetStatusMessage)}</div>
+        ${S.resetStatusError ? `<div style="margin-top:8px"><button type="button" class="auth-inline-link" data-action="auth-mode" data-value="forgot">Yêu cầu liên kết mới →</button></div>` : ""}
+      </div>` : ""}
+      <form id="reset-password-form">
+        ${S.resetToken && !S.resetStatusError
+          ? `<input type="hidden" name="token" value="${esc(S.resetToken)}">
+             <div class="auth-token-box">
+               <span>✓ Đã nhận liên kết đặt lại mật khẩu</span>
+               <button type="button" class="auth-inline-link" data-action="clear-reset-token">Nhập mã khác</button>
+             </div>`
+          : `<div class="field"><label for="reset-token">Mã đặt lại mật khẩu</label><input id="reset-token" name="token" required minlength="16" maxlength="256" placeholder="Dán mã từ liên kết đặt lại trong email / console"></div>`}
+        <div class="field">
+          <label for="reset-new-password">Mật khẩu mới</label>
+          <input id="reset-new-password" type="password" name="password" minlength="10" maxlength="150" required autocomplete="new-password" placeholder="Tối thiểu 10 ký tự, gồm chữ và số">
+        </div>
+        <div class="field">
+          <label for="reset-confirm-password">Xác nhận mật khẩu mới</label>
+          <input id="reset-confirm-password" type="password" name="confirm_password" minlength="10" maxlength="150" required autocomplete="new-password" placeholder="Nhập lại mật khẩu mới giống ở trên">
+          <div id="reset-match-hint" class="auth-match-hint" aria-live="polite"></div>
+        </div>
+        <button class="btn btn-primary full" style="margin-top:14px" type="submit">Xác nhận đặt lại mật khẩu →</button>
+      </form>
+      <div class="form-switch" style="margin-top:18px">
+        <button type="button" data-action="auth-mode" data-value="forgot">Gửi lại liên kết khác</button>
+      </div>
+      <div class="form-switch" style="margin-top:10px">
+        <button type="button" data-action="auth-mode" data-value="login">← Quay lại đăng nhập</button>
+      </div>`;
+  }
+
+  const reg = S.loginMode === "register";
+  return `<div class="eyebrow" style="color:var(--brand);margin-bottom:6px">CHÀO MỪNG ĐẾN ROOMMATEMATCH</div>
+    <h2>${reg ? "Tạo tài khoản" : "Đăng nhập"}</h2>
+    <p class="muted" style="margin-bottom:20px">${reg ? "Tạo hồ sơ để tìm bạn ở ghép phù hợp với lịch sinh hoạt và ngân sách của bạn." : "Mừng bạn trở lại! Tiếp tục hành trình tìm đúng bạn cùng phòng."}</p>
+    ${!reg && S.authNotice ? `<div class="auth-notice success" role="status">${esc(S.authNotice)}</div>` : ""}
+    <form id="auth-form">
+      ${reg ? `<div class="field"><label>Họ và tên hiển thị</label><input name="name" required minlength="2" maxlength="60" placeholder="Nguyễn Minh Anh" autocomplete="name"></div>` : ""}
+      <div class="field"><label>Email</label><input type="email" name="email" required autocomplete="email" placeholder="ban@example.com"></div>
+      <div class="field">
+        <div class="auth-field-head">
+          <label for="auth-password">Mật khẩu</label>
+          ${!reg ? `<button type="button" class="auth-inline-link" data-action="auth-mode" data-value="forgot">Quên mật khẩu?</button>` : ""}
+        </div>
+        <input id="auth-password" type="password" name="password" minlength="${reg ? "10" : "1"}" required autocomplete="${reg ? "new-password" : "current-password"}" placeholder="${reg ? "Tối thiểu 10 ký tự, gồm chữ và số" : "Nhập mật khẩu của bạn"}">
+      </div>
+      ${reg ? `<div class="field">
+        <label for="register-confirm-password">Xác nhận mật khẩu</label>
+        <input id="register-confirm-password" type="password" name="confirm_password" minlength="10" maxlength="150" required autocomplete="new-password" placeholder="Nhập lại mật khẩu giống ở trên">
+        <div id="register-match-hint" class="auth-match-hint" aria-live="polite"></div>
+      </div>
+      <div class="field"><label>Mã giới thiệu (không bắt buộc)</label><input name="referral" placeholder="RMXXXXXXXX" maxlength="20"></div>
+      <label class="consent-check-label" style="margin:10px 0 4px"><input type="checkbox" name="adult" required><span>Tôi xác nhận mình từ 18 tuổi trở lên</span></label>` : ""}
+      <button class="btn btn-primary full" style="margin-top:14px" type="submit">${reg ? "Tạo tài khoản và bắt đầu" : "Đăng nhập"} →</button>
+      ${S.googleEnabled ? `<div class="auth-divider"><span>hoặc</span></div>${button("auth-google", "Tiếp tục với Google", "btn btn-outline full google-action")}` : ""}
+    </form>
+    <div class="form-switch" style="margin-top:18px"><a href="/?tin=all" data-page="listings" style="color:var(--brand);font-weight:650">Xem tin ở ghép</a></div>
+    <div class="form-switch" style="margin-top:10px">${reg ? "Đã có tài khoản?" : "Chưa có tài khoản?"} <button type="button" data-action="auth-mode" data-value="${reg ? "login" : "register"}" style="color:var(--brand);font-weight:750">${reg ? "Đăng nhập" : "Đăng ký miễn phí"}</button></div>
+    <p class="fineprint" style="margin-top:24px;text-align:center">Bạn có thể tạm ẩn hồ sơ ở Hồ sơ của tôi hoặc xóa tài khoản trong Cài đặt.</p>`;
+}
+
+function auth() {
+  return `<div class="auth-screen">
+    <section class="auth-art">
+      <a class="brand-line" href="/" data-action="go-landing" style="color:inherit;text-decoration:none">
+        <span class="brand-symbol">${svg(svgPaths.home, 22)}</span>
+        <span>Roommate<span style="color:#7ef3ca">Match</span></span>
+      </a>
+      <div style="margin:36px 0">
+        <div class="eyebrow" style="color:#a7f3d0;margin-bottom:10px">CÙNG NHÀ · ĐÚNG NHỊP SỐNG</div>
+        <h1>Tìm đúng người.<br><em>Ở cùng an tâm.</em></h1>
+        <p style="margin-top:16px;color:#d2ebe2">Sàng lọc bạn ở ghép theo nhịp sinh hoạt, ngân sách và ranh giới hai chiều. Trò chuyện rõ ràng trước khi dọn vào sống chung.</p>
+        <div class="auth-pillars">
+          <div class="auth-pillar">${svg(svgPaths.checkCircle, 16)}<span>Tương thích thói quen 2 chiều</span></div>
+          <div class="auth-pillar">${svg(svgPaths.shield, 16)}<span>Xác minh giấy tờ tùy chọn</span></div>
+          <div class="auth-pillar">${svg(svgPaths.wallet, 16)}<span>Góc sống chung &amp; chia chi phí 50/50</span></div>
+        </div>
+      </div>
+      <div class="auth-quote">
+        <b>“Một căn phòng tốt bắt đầu từ người bạn cùng phòng phù hợp.”</b>
+        <p style="margin:10px 0 0;font-size:12px;color:#cbe7de">Kết nối có cân nhắc thay vì nhắn tin ngẫu nhiên trong hội nhóm.</p>
+      </div>
+    </section>
+    <section class="auth-right">
+      <div class="auth-card">
+        <div style="margin-bottom:14px"><a href="/" data-action="go-landing" style="color:var(--brand);font-size:13px;font-weight:650;text-decoration:none">← Về trang giới thiệu</a></div>
+        ${authRightContent()}
+      </div>
+    </section>
+  </div>`;
+}
+async function startGoogle(intent: "login" | "register" | "link" | "delete", values = {}) {
+  if (S.busy) return;
+  S.busy = true;
+  try {
+    const { url } = await send<{ url: string }>("/auth/google", { intent, ...values });
+    if (S.listingReturn) sessionStorage.setItem("roommate-listing-return", S.listingReturn);
+    location.assign(url);
+  } finally {
+    S.busy = false;
+  }
+}
+
+function googleAccountAction() {
+  if (S.me.auth?.google) return '<span class="chip accepted">✓ Đã kết nối Google</span>';
+  return S.googleEnabled
+    ? button("link-google", "Liên kết tài khoản Google", "btn btn-outline btn-sm")
+    : "";
+}
+
+function topbarUserMenu(u: { email?: string; avatar_url?: string; picture?: string }, avatarName: string) {
+  const googleAvatar = u.avatar_url || u.picture || null;
+  const avatarVisual = googleAvatar
+    ? `<img src="${googleAvatar}" alt="${esc(avatarName)}" class="user-avatar-circle" style="width:36px;height:36px;border-radius:50%;object-fit:cover;display:block;">`
+    : `<div class="user-avatar-circle">${esc(initials(avatarName))}</div>`;
+
+  return `<details class="user-menu-dropdown">
+    <summary class="user-avatar-trigger" aria-label="Menu tài khoản" title="${esc(avatarName)}">
+      ${avatarVisual}
+    </summary>
+    <div class="user-menu-popover">
+      <div class="user-menu-header">
+        <div class="user-menu-name">${esc(avatarName)}</div>
+        <div class="user-menu-email">${esc(u.email || "")}</div>
+      </div>
+      <div class="user-menu-divider"></div>
+      <a href="#profile" class="user-menu-item" data-page="profile">
+        ${svg(svgPaths.profile, 16)}
+        <span>Thông tin cá nhân</span>
+      </a>
+      <a href="#settings" class="user-menu-item" data-page="settings">
+        ${svg(svgPaths.settings, 16)}
+        <span>Cài đặt</span>
+      </a>
+      <div class="user-menu-divider"></div>
+      <a href="#referral" class="user-menu-item" data-page="referral">
+        ${svg(svgPaths.referral, 16)}
+        <span>Giới thiệu bạn bè</span>
+      </a>
+      <a href="#plans" class="user-menu-item" data-page="plans">
+        ${svg(svgPaths.plans, 16)}
+        <span>Gói dịch vụ</span>
+      </a>
+      <a href="#support" class="user-menu-item" data-page="support">
+        ${svg(svgPaths.support, 16)}
+        <span>Trung tâm hỗ trợ</span>
+      </a>
+      <div class="user-menu-divider"></div>
+      <button type="button" class="user-menu-item user-menu-logout" data-action="logout">
+        ${svg(svgPaths.logout, 16)}
+        <span>Đăng xuất</span>
+      </button>
+    </div>
+  </details>`;
+}
+
+function chrome(content: string) {
+  let u = S.me.user,
+    p = S.me.profile,
+    avatarName = u.name;
+  return `<div class="layout"><div class="sidebar-scrim ${S.mobile ? "open" : ""}" data-action="close-mobile-menu"></div><aside class="sidebar ${S.mobile ? "open" : ""}"><div class="brand" data-page="home"><span class="brand-symbol">${svg(svgPaths.home, 20)}</span><div><div class="brandname">Roommate<span>Match</span></div><div class="brandsub">Cùng nhà, đúng nhịp sống</div></div></div><div class="nav-section">KHÔNG GIAN CỦA BẠN</div><nav class="nav">${nav("home", "Tổng quan", icons.home)}${nav("discover", "Khám phá", icons.discover)}${nav("listings", "Tin ở ghép", svg(svgPaths.listings))}${nav("saved", "Hồ sơ đã lưu", icons.saved)}${nav("inbox", "Kết nối", icons.inbox, activityBadge("nav-badge"))}${nav("house", "Góc sống chung", icons.house)}</nav><div class="nav-section">TÀI KHOẢN</div><nav class="nav">${nav("profile", "Hồ sơ của tôi", icons.profile)}${nav("settings", "Cài đặt", icons.settings)}${u.is_admin ? nav("admin", "Quản trị", icons.admin) : ""}</nav><div class="side-bottom"><div class="side-utility-links"><button type="button" class="side-utility-btn ${S.page === "referral" ? "active" : ""}" data-page="referral">Giới thiệu</button><button type="button" class="side-utility-btn ${S.page === "plans" ? "active" : ""}" data-page="plans">Gói</button><button type="button" class="side-utility-btn ${S.page === "support" ? "active" : ""}" data-page="support">Hỗ trợ</button></div>${p.profile_complete && S.page !== "home" && (!p.active || p.confirmed <= Date.now() / 1000 - 72 * 3600) ? `<div class="side-tip"><strong>Hồ sơ đang tạm ẩn</strong><p>Xác nhận lại để bạn bè tiếp tục nhìn thấy hồ sơ.</p>${button("renew", "✓ Vẫn đang tìm", "btn btn-light btn-sm")}</div>` : ""}<div class="userbottom"><div class="profile-mini">${avatar(avatarName, "blue")}<div><b>${esc(avatarName)}</b><div class="user-meta">${p.active ? "Hồ sơ đang bật" : "Đã tạm ẩn"}</div></div></div></div></div></aside><main class="main"><header class="topbar"><div class="toolbar-side"><button class="iconbtn top-menu" data-action="menu" aria-label="Mở menu">${svg(svgPaths.menu, 18)}</button><div class="breadcrumbs">RoommateMatch <span style="color:#94a3b8">/</span> <strong>${titlemap[S.page]}</strong></div></div><div class="toolbar-side"><button class="iconbtn activity-button" data-action="go-activity" aria-label="Hoạt động kết nối" title="Hoạt động kết nối">${svg(svgPaths.inbox, 18)}${activityBadge()}</button>${topbarUserMenu(u, avatarName)}</div></header><div class="pageview">${S.page === "home" || S.page === "setup" ? "" : publicBanner()}${content}${foot()}</div></main>${mobileNavigation()}</div>${S.dialog ? dialogMarkup() : ""}`;
+}
+function homePage() {
+  const { profile, user, limits } = S.me;
+  const results = S.recommendations;
+  const expired = profile.confirmed <= Date.now() / 1000 - 72 * 3600;
+  const incoming = S.activity?.incoming ?? 0;
+  const unread = S.activity?.unread ?? 0;
+  const meetings = S.activity?.meetings ?? 0;
+  const activeCount = incoming + unread + meetings;
+
+  const cleanName = user.name.replace(/\s*\(demo\)/gi, "").trim() || user.name;
+  const activityParts = [
+    incoming ? `${incoming} lời mời đến` : "",
+    unread ? `${unread} tin nhắn chưa đọc` : "",
+    meetings ? `${meetings} lịch hẹn` : "",
+  ].filter(Boolean);
+
+  let subtitle = results
+    ? `Hồ sơ của bạn đang hiển thị. Có ${results.total} người đạt ngưỡng sàng lọc hai chiều để bạn xem.`
+    : "Hồ sơ của bạn đang mở. Khám phá người hợp nhịp sống để kết nối trước khi thuê phòng.";
+  let primaryCta = button("go-discover", `Khám phá hồ sơ ${svg(svgPaths.arrowRight, 15)}`, "btn btn-primary");
+  let secondaryCta = button("go-profile", "Cập nhật hồ sơ", "btn btn-outline");
+
+  if (!profile.profile_complete) {
+    subtitle = "Hoàn thiện thói quen sinh hoạt và tiêu chí ở ghép để mở khóa đề xuất hai chiều.";
+    primaryCta = button("go-profile", `Thiết lập hồ sơ ${svg(svgPaths.arrowRight, 15)}`, "btn btn-primary");
+    secondaryCta = button("go-discover", "Xem danh sách", "btn btn-outline");
+  } else if (!profile.active || expired) {
+    subtitle = "Hồ sơ của bạn hiện đang tạm ẩn khỏi danh sách tìm kiếm. Hãy bật lại để mọi người tìm thấy bạn.";
+    primaryCta = profile.active
+      ? button("renew", `${svg(svgPaths.check, 15)} Xác nhận vẫn đang tìm`, "btn btn-primary")
+      : button("go-profile", `Bật lại hồ sơ ${svg(svgPaths.arrowRight, 15)}`, "btn btn-primary");
+    secondaryCta = button("go-discover", "Khám phá hồ sơ", "btn btn-outline");
+  } else if (activeCount > 0) {
+    subtitle = `Bạn có ${activityParts.join(" · ")} đang chờ phản hồi.`;
+    primaryCta = button("go-activity", `Xem hoạt động ${svg(svgPaths.arrowRight, 15)}`, "btn btn-primary");
+    secondaryCta = button("go-discover", "Khám phá hồ sơ", "btn btn-outline");
+  }
+
+  const quotaPct = limits.limit ? Math.round((limits.remaining / limits.limit) * 100) : 0;
+  const featuredListing = S.homeListings?.[0] ?? null;
+
+  const statusCardHtml = !profile.profile_complete
+    ? `<article class="dash-tile dash-tile-accent">
+        <div class="bento-tile-head">
+          <span class="dash-tile-kicker">TÌNH TRẠNG TÌM BẠN</span>
+          <span class="dash-status-pill warn">Chưa hoàn tất</span>
+        </div>
+        <div class="dash-status-body">
+          <h3>Cần hoàn thiện hồ sơ</h3>
+          <p>Điền thói quen sinh hoạt khoảng 2 phút để hệ thống chấm điểm hai chiều.</p>
+        </div>
+        <div class="dash-tile-foot">${button("go-profile", `Thiết lập ngay ${svg(svgPaths.arrowRight, 14)}`, "btn btn-hero-light full")}</div>
+      </article>`
+    : !profile.active || expired
+      ? `<article class="dash-tile dash-tile-accent">
+          <div class="bento-tile-head">
+            <span class="dash-tile-kicker">TÌNH TRẠNG TÌM BẠN</span>
+            <span class="dash-status-pill warn">Đang tạm ẩn</span>
+          </div>
+          <div class="dash-status-body">
+            <h3>Hồ sơ tự ẩn sau 72 giờ</h3>
+            <p>Xác nhận lại để xuất hiện trở lại trong gợi ý của những người phù hợp.</p>
+          </div>
+          <div class="dash-tile-foot">${profile.active ? button("renew", `${svg(svgPaths.check, 14)} Vẫn đang tìm`, "btn btn-hero-light full") : button("go-profile", "Mở lại trong Hồ sơ", "btn btn-hero-light full")}</div>
+        </article>`
+      : `<article class="dash-tile dash-tile-accent">
+          <div class="bento-tile-head">
+            <span class="dash-tile-kicker">TÌNH TRẠNG TÌM BẠN</span>
+            <span class="dash-status-pill ok"><span class="live-dot"></span>Đang bật</span>
+          </div>
+          <div class="dash-status-body">
+            <h3>${results ? `${results.total} hồ sơ phù hợp` : "Đề xuất đang mở"}</h3>
+            <p>Đang hiển thị cho người khớp thói quen. Làm mới định kỳ mỗi 72 giờ.</p>
+          </div>
+          <div class="dash-tile-foot">${button("renew", `${svg(svgPaths.check, 14)} Xác nhận vẫn đang tìm`, "btn btn-hero-light full")}</div>
+        </article>`;
+
+  const savedCount = results?.profiles.filter((x) => x.saved).length ?? 0;
+  const highlightCardHtml = featuredListing
+    ? `<article class="dash-tile">
+        <div class="bento-tile-head">
+          <span class="eyebrow">TIN Ở GHÉP MỚI</span>
+          <span class="chip ${featuredListing.kind === "has-room" ? "accepted" : ""}">${listingKinds[featuredListing.kind]}</span>
+        </div>
+        <div class="bento-listing-box">
+          <div class="bento-listing-area">${esc(featuredListing.area)} · Cần ${featuredListing.slots} bạn</div>
+          <strong class="bento-listing-title">${esc(featuredListing.title)}</strong>
+          <div class="bento-listing-price"><b>${money(featuredListing.price)}</b><span>/tháng</span></div>
+        </div>
+        <div class="dash-tile-foot">
+          <a class="btn btn-outline btn-sm full" href="${listingLink(featuredListing.id)}" data-action="view-listing" data-id="${esc(featuredListing.id)}">Xem chi tiết tin ${svg(svgPaths.arrowRight, 14)}</a>
+        </div>
+      </article>`
+    : `<article class="dash-tile">
+        <div class="bento-tile-head">
+          <span class="eyebrow">THEO DÕI &amp; KHÁM PHÁ</span>
+          <span class="chip">${savedCount} đã lưu</span>
+        </div>
+        <div class="bento-listing-box">
+          <div class="bento-listing-area">Chủ động chọn bạn cùng phòng</div>
+          <strong class="bento-listing-title">${savedCount ? `Bạn đang lưu ${savedCount} hồ sơ phù hợp` : "Khám phá bộ lọc chi tiết"}</strong>
+          <p class="fsmall muted" style="margin:4px 0 0">Lọc theo khu vực, ngân sách và xem giải thích khớp thói quen từng mục.</p>
+        </div>
+        <div class="dash-tile-foot">${button(savedCount ? "go-saved-nav" : "go-discover", `${savedCount ? "Mở hồ sơ đã lưu" : "Mở trang Khám phá"} ${svg(svgPaths.arrowRight, 14)}`, "btn btn-outline btn-sm full", savedCount ? 'data-page="saved"' : "")}</div>
+      </article>`;
+
+  return `<section class="dash-header">
+      <div class="dash-header-copy">
+        <div class="eyebrow">TỔNG QUAN</div>
+        <h1 class="dash-title">Chào ${esc(cleanName)}</h1>
+        <p class="dash-subtitle">${esc(subtitle)}</p>
+      </div>
+      <div class="dash-header-actions">${primaryCta}${secondaryCta}</div>
+    </section>
+    <section class="dash-bento">
+      ${statusCardHtml}
+      <article class="dash-tile bento-activity">
+        <div class="bento-tile-head">
+          <span class="eyebrow">NHỊP KẾT NỐI</span>
+          <button type="button" class="mini-action" data-action="go-activity">Hộp thư ${svg(svgPaths.arrowRight, 13)}</button>
+        </div>
+        <div class="bento-kpi-trio">
+          <button type="button" class="bento-kpi" data-page="inbox"><strong>${incoming}</strong><span>Lời mời</span></button>
+          <button type="button" class="bento-kpi" data-page="inbox"><strong>${unread}</strong><span>Chưa đọc</span></button>
+          <button type="button" class="bento-kpi" data-page="inbox"><strong>${meetings}</strong><span>Lịch hẹn</span></button>
+        </div>
+        <div class="bento-quota-box dash-tile-foot${limits.remaining === 0 ? " is-exhausted" : ""}">
+          <div class="bento-quota-head">
+            <span>Lượt kết nối còn lại</span>
+            <span class="bento-quota-meta"><strong>${limits.remaining}/${limits.limit} lượt</strong><span class="quota-pill ${limits.remaining === 0 ? "warn" : "ok"}">${limits.remaining === 0 ? "Hết lượt" : "Sẵn sàng"}</span></span>
+          </div>
+          <div class="mini-meter${limits.remaining === 0 ? " is-empty" : ""}"><span style="width:${quotaPct}%"></span></div>
+          <div class="bento-quota-note">${limits.remaining === 0 ? `Đã dùng hết lượt mời (${planById(limits.plan).inviteWindowLabel}) · Trò chuyện ở Hộp thư vẫn mở.` : `Bạn còn ${limits.remaining} lượt gửi lời mời mới (${planById(limits.plan).inviteWindowLabel}).`}</div>
+        </div>
+      </article>
+      ${highlightCardHtml}
+    </section>
+    ${profile.profile_complete ? `<div class="sectionline"><div><div class="eyebrow" style="margin-bottom:2px">ĐỀ XUẤT PHÙ HỢP</div><h2 class="editorial-heading">Gợi ý theo hồ sơ của bạn</h2></div>
+      ${button("go-discover", `Xem tất cả ${svg(svgPaths.arrowRight, 15)}`, "mini-action")}</div>
+      ${!results
+        ? skeletonCards(4, "home-cards-grid")
+        : results.profiles.length
+          ? `<div class="card-grid home-cards-grid">${results.profiles.slice(0, 4).map(personCard).join("")}</div>`
+          : dataEmpty(svg(svgPaths.home, 24), "Chưa có hồ sơ đủ điều kiện", "Xem các hồ sơ khác và lý do hai bên chưa phù hợp.", button("show-other-profiles", "Xem hồ sơ khác", "btn btn-outline"))}` : ""}`;
+}
+
+const listingKinds = { "has-room": "Đã có phòng", "seek-together": "Tìm người cùng thuê" } as const;
+const listingLink = (id: string) => `/?tin=${encodeURIComponent(id)}`;
+const listingDate = (value: string) => value.split("-").reverse().join("/");
+
+function publicListingsShell(content: string) {
+  return `<main class="public-listings"><header class="public-listings-header">
+    <a class="brand-line" href="/" data-action="go-landing"><span class="brand-symbol">${svg(svgPaths.home, 20)}</span>Roommate<span style="color:var(--brand)">Match</span></a>
+    <div style="display:flex;align-items:center;gap:10px">
+      <a href="/?register=1" data-action="go-register" class="btn btn-primary btn-sm" style="text-decoration:none">Tạo hồ sơ</a>
+      ${button("listing-auth", "Đăng nhập", "btn btn-outline btn-sm")}
+    </div>
+    </header>${content}${foot()}</main>`;
+}
+
+function listingFacts(item: RoomListing) {
+  return `<dl class="listing-facts">
+    <div><dt>Chi phí mỗi người</dt><dd>${money(item.price)}/tháng</dd></div>
+    <div><dt>Khu vực</dt><dd>${esc(item.area)}</dd></div>
+    <div><dt>Số người cần tìm</dt><dd>${item.slots} người</dd></div>
+    <div><dt>Dự kiến vào ở</dt><dd>${esc(listingDate(item.move_in))}</dd></div>
+    </dl>`;
+}
+
+function listingsPage() {
+  const filters = S.listingFilters;
+  const results = S.listingResults;
+  return `${hdr("TÌM CHỖ Ở GHÉP", "Tin ở ghép", "Tìm chỗ còn trống hoặc tìm người cùng đi thuê.",
+      button("manage-listing", S.me ? "Đăng hoặc quản lý tin" : "Đăng tin ở ghép"))}
+    <form id="listing-filters" class="panel filter-bar-panel listing-filters">
+      <label class="field"><span>Tìm theo tiêu đề hoặc khu vực</span><input type="search" name="q" value="${esc(filters.q)}" maxlength="100" placeholder="Ví dụ: gần PTIT"></label>
+      <label class="field"><span>Loại tin</span><select name="kind"><option value="">Tất cả</option>
+      ${Object.entries(listingKinds).map(([key, label]) => `<option value="${key}" ${filters.kind === key ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+      <label class="field"><span>Tối đa mỗi người (đ/tháng)</span><input type="number" min="0" max="30000000" name="max_price" value="${esc(filters.max_price)}" placeholder="Không giới hạn"></label>
+      <button class="btn btn-primary" type="submit">${svg(svgPaths.search, 16)} Tìm tin</button>
+    </form>
+    ${S.listingError ? dataEmpty(svg(svgPaths.alert, 24), "Chưa tải được tin", esc(S.listingError), button("reload-listings", "Thử lại", "btn btn-outline"))
+      : S.listingLoading || !results ? skeletonCards(4)
+      : results.listings.length ? `<div class="card-grid listing-grid">${results.listings.map((item) => `<article class="panel listing-card">
+        <span class="chip">${listingKinds[item.kind]}</span><h2><a href="${listingLink(item.id)}" data-action="view-listing" data-id="${esc(item.id)}">${esc(item.title)}</a></h2>
+        ${listingFacts(item)}<a class="btn btn-outline btn-sm" href="${listingLink(item.id)}" data-action="view-listing" data-id="${esc(item.id)}">Xem tin ${svg(svgPaths.arrowRight, 14)}</a>
+      </article>`).join("")}</div>` : dataEmpty(svg(svgPaths.home, 24), "Chưa có tin phù hợp", "Thử tìm ở khu vực khác hoặc bỏ bộ lọc.")}
+    ${results && !S.listingLoading && !S.listingError && (filters.offset || results.has_more) ? `<div class="connection-actions listing-pagination">
+      ${filters.offset ? button("listing-page", "← Trang trước", "btn btn-outline", 'data-id="-1"') : ""}
+      ${results.has_more ? button("listing-page", "Trang tiếp →", "btn btn-outline", 'data-id="1"') : ""}</div>` : ""}`;
+}
+
+function listingDetailPage() {
+  const back = '<a class="btn btn-outline" href="/?tin=all" data-page="listings">← Tất cả tin</a>';
+  const item = S.listingDetail;
+  if (S.listingError) return back + dataEmpty(svg(svgPaths.home, 24), "Không thể mở tin", esc(S.listingError));
+  if (!item) return back + `<p role="status">${svg(svgPaths.loader, 15)} Đang mở tin…</p>`;
+  const own = S.myListing?.id === item.id;
+  const warningBanner = (item.risk && (item.risk.level === "medium" || item.risk.level === "high"))
+    ? `<div class="alert" style="margin:16px 0;font-size:13px;display:flex;align-items:center;gap:10px">
+        ${svg(svgPaths.alert, 16)} <div><strong>Lưu ý an toàn:</strong> ${esc(item.risk.reasons.join(", "))}. Đừng chuyển tiền trước khi xem phòng và gặp trực tiếp.</div>
+      </div>`
+    : "";
+  return `${hdr(listingKinds[item.kind], esc(item.title), "Đăng bởi " + esc(item.author), back)}
+    ${warningBanner}
+    <section class="panel listing-detail-panel">${listingFacts(item)}<h2>Thông tin ở ghép</h2>
+      <p class="listing-description">${esc(item.description)}</p>
+      <p class="fsmall muted">Cập nhật ${date(item.updated)}</p>
+      <div class="connection-actions">${button("share-listing", "Sao chép link", "btn btn-outline")}
+      ${own ? button("manage-listing", "Sửa tin") : S.me
+        ? button("invite-listing", S.me.profile.profile_complete ? "Gửi lời mời" : "Hoàn tất hồ sơ để kết nối")
+        : button("listing-auth", "Đăng nhập để kết nối")}
+      ${S.me && !own ? button("report-listing", "Báo cáo tin", "btn btn-outline btn-sm") : ""}</div></section>`;
+}
+
+function myListingPage() {
+  if (S.listingError) return dataEmpty(svg(svgPaths.alert, 24), "Chưa tải được tin", esc(S.listingError), button("reload-listings", "Thử lại", "btn btn-outline"));
+  if (S.listingLoading) return `<p role="status">${svg(svgPaths.loader, 15)} Đang tải tin của bạn…</p>`;
+  if (!S.me.profile.profile_complete) return dataEmpty(svg(svgPaths.home, 24), "Hoàn tất hồ sơ trước khi đăng", "Sau khi lưu hồ sơ, bạn có thể đăng nhu cầu ở ghép.", button("setup-listing", "Thiết lập hồ sơ"));
+  const editor = assistantState.listingEditor;
+  const current = S.myListing;
+  const item = editor?.fields ?? current;
+  return `${hdr("TIN CỦA TÔI", editor ? "Kiểm tra bản nháp từ trợ lý" : current ? "Quản lý tin ở ghép" : "Đăng tin ở ghép",
+    editor ? "Bổ sung các mục còn trống và kiểm tra nội dung trước khi xác nhận."
+      : current ? (current.open ? "Tin đang hiển thị công khai." : "Tin hiện đã đóng hoặc hết hạn.") : "Bạn có thể chỉnh sửa hoặc đóng tin sau khi đăng.")}
+    <form id="listing-form" class="panel listing-detail-panel">
+      ${editor ? `<input type="hidden" name="assistant_token" value="${esc(editor.confirmation_token)}">
+        <p class="side-note">${editor.replaces_existing ? "Khi đăng, bản nháp sẽ thay nội dung tin hiện có của bạn." : "Bản nháp chưa xuất hiện trên bảng tin."}</p>` : ""}
+      <label class="field"><span>Bạn đang tìm gì?</span><select name="kind" required><option value="">Chọn loại tin</option>
+        ${Object.entries(listingKinds).map(([key, label]) => `<option value="${key}" ${item?.kind === key ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+      <label class="field"><span>Tiêu đề</span><input name="title" required minlength="8" maxlength="100" value="${esc(item?.title)}" placeholder="Ví dụ: Tìm một bạn ở ghép gần PTIT"></label>
+      <div class="setup-fields">
+        <label class="field"><span>Khu vực hoặc điểm mốc gần phòng</span><input name="area" required minlength="2" maxlength="80" value="${esc(item?.area ?? (editor ? "" : S.me.profile.area))}"></label>
+        <label class="field"><span>Chi phí mỗi người (đ/tháng)</span><input type="number" name="price" required min="300000" max="30000000" value="${item?.price ?? ""}"></label>
+        <label class="field"><span>Số người cần tìm</span><input type="number" name="slots" required min="1" max="6" value="${item?.slots ?? (editor ? "" : 1)}"></label>
+        <label class="field"><span>Ngày dự kiến vào ở</span><input type="date" name="move_in" required value="${esc(item?.move_in)}"></label>
+      </div>
+      <label class="field"><span>Mô tả</span><textarea name="description" required minlength="15" maxlength="1200" rows="5" placeholder="Tiện nghi, cách chia điện nước hoặc điều bạn muốn trao đổi">${esc(item?.description)}</textarea></label>
+      <label class="setup-visibility"><input type="checkbox" name="publish" required><span>Tôi đồng ý hiển thị tin và tên của mình công khai trong 30 ngày. Chỉ ghi khu vực, tránh để số điện thoại hoặc địa chỉ chi tiết.</span></label>
+      <div class="setup-controls">
+        ${editor ? button("assistant-discard-listing", "Bỏ bản nháp", "btn btn-outline")
+          : current?.open ? button("close-listing", "Đóng tin", "btn btn-outline") : ""}
+        <button class="btn btn-primary" type="submit">${editor?.replaces_existing ? "Xác nhận thay và đăng công khai"
+          : editor ? "Xác nhận đăng công khai" : current?.open ? "Lưu và gia hạn tin" : "Đăng tin công khai"}</button>
+      </div>
+    </form>`;
+}
+
+function isPublicListingPage(page: Page) {
+  return page === "listings" || page === "listing-detail";
+}
+
+function listingPageFromUrl(): Page | null {
+  const path = location.pathname.replace(/\/+$/, "").toLowerCase();
+  if (path === "/tin-o-ghep") return "listings";
+  const value = new URLSearchParams(location.search).get("tin");
+  if (value === "all") return "listings";
+  if (!value || !/^[a-z0-9-]{1,64}$/i.test(value)) return null;
+  S.listingId = value;
+  return "listing-detail";
+}
+
+function navigateToPublic(
+  view: PublicView,
+  mode?: AuthMode,
+  push = true,
+) {
+  cleanupLandingEffects();
+  landingState.mobileMenuOpen = false;
+  S.publicView = view;
+  if (mode) S.loginMode = mode;
+  S.page = "home";
+  const url = new URL(location.href);
+  const before = url.href;
+  url.pathname = "/";
+  url.searchParams.delete("tin");
+  url.searchParams.delete("auth");
+  url.searchParams.delete("register");
+  url.searchParams.delete("quyen-rieng-tu");
+  url.searchParams.delete("token");
+  url.searchParams.delete("reset_token");
+  if (view === "auth") {
+    if (S.loginMode === "register") url.searchParams.set("register", "1");
+    else url.searchParams.set("auth", S.loginMode);
+  } else if (view === "privacy") {
+    url.searchParams.set("quyen-rieng-tu", "1");
+  }
+  if (push && url.href !== before) history.pushState(null, "", url);
+  render();
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function afterAuthentication(): Page {
+  if (!S.me.profile.profile_complete) return "setup";
+  if (!S.listingReturn) return "home";
+  const destination = S.listingReturn;
+  S.listingReturn = null;
+  if (destination === "manage") return "my-listing";
+  if (destination === "all") return "listings";
+  S.listingId = destination;
+  return "listing-detail";
+}
+function activityBadge(klass = "activity-count") {
+  const { incoming, unread, meetings } = S.activity ?? {
+    incoming: 0,
+    unread: 0,
+    meetings: 0,
+  };
+  const total = incoming + unread + meetings;
+  return `<span class="count ${klass}" data-activity-count ${total ? "" : "hidden"}>${total > 99 ? "99+" : total}</span>`;
+}
+
+function saveProfileButton(p: Match) {
+  return button(
+    p.saved ? "unsave-profile" : "save-profile",
+    `${svg(p.saved ? svgPaths.bookmarkFilled : svgPaths.bookmark, 14)} ${p.saved ? "Đã lưu" : "Lưu"}`,
+    `btn btn-outline btn-sm ${p.saved ? "is-saved" : ""}`,
+    `data-id="${esc(p.id)}"`,
+  );
+}
+
+function currentProfiles() {
+  if (S.page === "home") return S.recommendations?.profiles ?? [];
+  if (S.page === "saved") return S.savedProfiles?.profiles ?? [];
+  return S.discover?.profiles ?? [];
+}
+
+function selectedProfiles() {
+  return currentProfiles().filter((profile) => S.compareIds.has(profile.id));
+}
+
+function comparisonBar() {
+  const selected = selectedProfiles();
+  return selected.length
+    ? `<div class="comparison-bar"><div><strong>Đã chọn ${selected.length}/3 hồ sơ</strong>
+      <small>${esc(selected.map((p) => p.name).join(" · "))}</small></div><div class="connection-actions">
+      ${button("clear-comparison", "Bỏ chọn", "btn btn-outline btn-sm")}
+      ${button("open-comparison", "So sánh", "btn btn-primary btn-sm", selected.length < 2 ? "disabled" : "")}</div></div>`
+    : "";
+}
+
+function comparisonTable() {
+  const profiles = selectedProfiles();
+  const row = (label: string, cell: (p: Match) => string) =>
+    `<tr><th scope="row">${label}</th>${profiles.map((p) => `<td>${cell(p)}</td>`).join("")}</tr>`;
+  return `<div class="comparison-scroll" role="region" aria-label="Bảng so sánh" tabindex="0">
+    <table class="comparison-table"><thead><tr><th scope="col">Tiêu chí</th>
+    ${profiles.map((p) => `<th scope="col">${esc(p.name)}</th>`).join("")}</tr></thead>
+    <tbody>
+    ${row("Có thể gửi lời mời", (p) => p.match.eligible ? "Đủ điều kiện ghép" : esc(p.match.reasons.join(" · ")))}
+    ${row("Điểm phù hợp", (p) => `<strong>${p.match.score}/100</strong>`)}
+    ${row("Tình huống ở chung", (p) => lifestyleSummary(p))}
+    ${row("Khu vực", (p) => esc(p.area))}
+    ${row("Ngân sách/tháng", (p) => `${money(p.budget_min * 1000)}–${money(p.budget_max * 1000)}`)}
+    ${row("Có thể chuyển", (p) => p.move_days ? `Sau ${p.move_days} ngày` : "Ngay")}
+    ${row("Xác minh sinh viên", (p) => p.student_verified ? "Đã xác minh" : "Chưa xác minh")}
+    ${row("Thói quen cần trao đổi", (p) => esc(p.match.detail_you.filter((x) => x.score < 100)
+      .map((x) => traits.find((t) => t.k === x.key)?.name).join(", ") || "Trong ranh giới bạn đã chọn"))}
+    ${row("Hồ sơ", (p) => button("view-person", "Xem chi tiết", "btn btn-outline btn-sm", `data-id="${esc(p.id)}"`))}
+    </tbody></table></div>`;
+}
+
+function lifestyleEarnedPoints(lifestyleScore: number | null) {
+  return roundEven(((lifestyleScore ?? 50) * SCORE_WEIGHTS.lifestyle) / 100);
+}
+
+function lifestyleSummary(p: Match) {
+  const result = p.lifestyle;
+  if (!result?.compared) {
+    return `Tình huống: chưa có câu chung (+7/${SCORE_WEIGHTS.lifestyle} đ)`;
+  }
+  return result.discuss.length
+    ? `${result.aligned}/${result.compared} tình huống hợp · ${result.discuss.length} cần bàn`
+    : `${result.aligned}/${result.compared} tình huống đều hợp`;
+}
+
+function lifestyleDetail(p: Match) {
+  const result = p.lifestyle;
+  const pts = lifestyleEarnedPoints(p.match.parts.lifestyle);
+  const prompts = scenarios.filter(({ id }) => result?.discuss.includes(id));
+  return `<section class="lifestyle-result">
+    <div class="lifestyle-result-head">
+      <h3>Tình huống ở chung</h3>
+      <span class="chip ${result?.compared ? "accepted" : ""}">+${pts}/${SCORE_WEIGHTS.lifestyle} điểm phù hợp</span>
+    </div>
+    <p><strong>${esc(lifestyleSummary(p))}</strong> · Bộ ${scenarios.length} tình huống thực tế.</p>
+    <p class="fsmall muted">${result?.compared
+      ? `Phần này đóng góp trực tiếp tối đa ${SCORE_WEIGHTS.lifestyle}/90 điểm xếp hạng và tự động gợi ý chủ đề cho mục <b>Thử sống chung trước</b> khi hai bạn nhắn tin.`
+      : `Hai bạn chưa cùng trả lời câu nào (đang tính mức mặc định +7/${SCORE_WEIGHTS.lifestyle} điểm). Hãy chọn câu trả lời ở <b>Hồ sơ → Tình huống sống chung</b> để mở khóa đối chiếu.`}</p>
+    ${prompts.length ? `<div class="lifestyle-discuss-box">
+      <div class="lifestyle-discuss-title">Chủ đề nên trao đổi rõ (${prompts.length})</div>
+      <ul>${prompts.map(({ topic, discussion }) => `<li><b>${esc(topic)}:</b> ${esc(discussion)}</li>`).join("")}</ul>
+    </div>` : ""}</section>`;
+}
+
+function savedPage() {
+  const header = hdr(
+    "HỒ SƠ ĐÃ LƯU",
+    "Danh sách của bạn",
+    "Xem lại các hồ sơ đã lưu còn đang hiển thị.",
+    button("go-discover", "← Khám phá", "btn btn-outline"),
+  );
+  if (!S.me.profile.profile_complete) {
+    return (
+      header +
+      dataEmpty(
+        svg(svgPaths.saved, 24),
+        "Hoàn thiện hồ sơ",
+        "Tạo hồ sơ để bắt đầu tìm và lưu người phù hợp.",
+        button("go-profile", "Mở hồ sơ"),
+      )
+    );
+  }
+  const saved = S.savedProfiles;
+  if (!saved) return header + skeletonCards(4);
+  return (
+    header +
+    (saved.profiles.length
+      ? `${comparisonBar()}<div class="card-grid saved-grid">${saved.profiles.map(personCard).join("")}</div>`
+      : dataEmpty(
+          svg(svgPaths.saved, 24),
+          "Chưa có hồ sơ đã lưu đang hiển thị",
+          "Chọn Lưu hồ sơ khi xem kết quả Khám phá.",
+          button("go-discover", "Tìm bạn ở ghép"),
+        ))
+  );
+}
+
+function scoreBreakdown(m: Match["match"]) {
+  const rows: [string, number, number | null][] = [
+    ["Hai bên chấp nhận thói quen của nhau", SCORE_WEIGHTS.acceptance, m.parts.acceptance],
+    ["Thói quen giống nhau", SCORE_WEIGHTS.habits, m.parts.habits],
+    ["Ngân sách giao nhau", SCORE_WEIGHTS.budget, m.parts.budget],
+    ["Ngày chuyển vào gần nhau", SCORE_WEIGHTS.move, m.parts.move],
+    ["Tình huống sống chung", SCORE_WEIGHTS.lifestyle, m.parts.lifestyle],
+  ];
+  const school = m.parts.school;
+  const schoolLabel = school === 4 ? "Cùng trường và cơ sở" : school === 3 ? "Hai cơ sở gần nhau"
+    : school === 1 ? "Hai cơ sở ở khu vực lân cận" : school === -4 ? "Hai cơ sở ở khu vực xa nhau"
+    : "Chưa đủ thông tin về cơ sở học";
+  const hometownLabel = m.parts.hometown === 2 ? "Cùng quê" : m.parts.hometown === 0 ? "Khác quê" : "Chưa đủ thông tin quê quán";
+  const points = (value: number | null) => `${(value ?? 0) > 0 ? "+" : ""}${value ?? 0} điểm`;
+  return `<div class="result-list score-breakdown">${rows
+    .map(([label, maxPts, value]) => {
+      const earned = value === null ? roundEven(maxPts / 2) : roundEven((value * maxPts) / 100);
+      const stat = value === null
+        ? `+${earned}/${maxPts} đ · mặc định`
+        : `+${earned}/${maxPts} đ (${value}%)`;
+      return `<div class="breakdown-meter-row">
+      <div class="breakdown-meter-head">
+        <span>${label} <small class="muted">(tối đa ${maxPts} điểm)</small></span>
+        <strong class="num">${stat}</strong>
+      </div>
+      <div class="mini-meter"><span style="width:${value ?? 50}%"></span></div>
+    </div>`;
+    })
+    .join("")}
+    <div class="breakdown-meter-head"><span>Trường · ${schoolLabel}</span><strong>${points(school)}</strong></div>
+    <div class="breakdown-meter-head"><span>Quê quán · ${hometownLabel}</span><strong>${points(m.parts.hometown)}</strong></div>
+    <p class="fsmall muted">Điểm xếp hạng gồm 90 điểm từ 5 nhóm tiêu chí trên (kể cả Tình huống sống chung tối đa 14 điểm) và tối đa +6/-4 điểm từ trường, quê quán.</p>
+  </div>`;
+}
+function personCard(p: Match) {
+  const m = p.match;
+  const selected = S.compareIds.has(p.id);
+  const compare = S.page === "discover" || S.page === "saved"
+    ? button("toggle-comparison", selected ? "✓ Đã chọn" : "So sánh", "btn btn-outline btn-sm",
+        `data-id="${esc(p.id)}" aria-pressed="${selected}" aria-label="${selected ? "Bỏ chọn" : "So sánh"} ${esc(p.name)}"`)
+    : "";
+  const noQuota = S.me.limits.remaining <= 0;
+  const primaryAction = m.eligible
+    ? button(
+        "send-invite",
+        `${svg(svgPaths.send, 13)} ${noQuota ? "Hết lượt" : "Gửi mời"}`,
+        "btn btn-primary btn-sm btn-invite",
+        `data-id="${p.id}" ${noQuota ? 'disabled title="Bạn đã sử dụng hết lượt kết nối hiện có"' : ""}`,
+      )
+    : `<span class="chip declined person-ineligible-chip">Chưa phù hợp</span>`;
+  return `<article class="person-card">
+    <div class="person-topline">
+      ${avatar(p.name, Number(p.age) % 2 === 0 ? "blue" : "pink")}
+      <div class="person-title">
+        <div class="person-name-row"><b>${esc(p.name)}</b>${p.student_verified ? `<span class="verified-tick" title="Đã xác minh sinh viên">${svg(svgPaths.checkCircle, 15)}</span>` : ""}</div>
+        <small>${esc(p.school || "Thành viên")} · ${esc(p.area)} · ${p.age} tuổi</small>
+      </div>
+      ${scoreRingSvg(m.score)}
+    </div>
+    <div class="mutual-fit-strip">
+      <div class="mutual-fit-item"><div class="mutual-fit-label"><span>Bạn hợp họ</span><strong>${m.you_accept}%</strong></div><div class="mini-meter"><span style="width:${m.you_accept}%"></span></div></div>
+      <div class="mutual-fit-item"><div class="mutual-fit-label"><span>Họ hợp bạn</span><strong>${m.other_accept}%</strong></div><div class="mini-meter"><span style="width:${m.other_accept}%"></span></div></div>
+    </div>
+    <div class="tagrow">
+      <span class="tiny-tag">${money(p.budget_min * 1000)}–${money(p.budget_max * 1000)}</span>
+      ${p.move_days === 0
+        ? '<span class="tiny-tag live-move"><span class="live-dot"></span>Chuyển ngay</span>'
+        : `<span class="tiny-tag">Chuyển sau ${p.move_days} ngày</span>`}
+      ${p.hometown ? `<span class="tiny-tag">Quê: ${esc(p.hometown)}</span>` : ""}
+      <span class="tiny-tag lifestyle-pill${p.lifestyle?.compared ? "" : " neutral"}">${p.lifestyle?.compared ? svg(svgPaths.checkCircle, 12) : svg(svgPaths.info, 12)} ${esc(lifestyleSummary(p))}</span>
+    </div>
+    <div class="bio">${esc(p.bio || "Người dùng đang tìm bạn ở ghép.")}</div>
+    ${m.eligible ? "" : `<div class="ineligible-reasons">Vì: ${esc(m.reasons.join(" · "))}</div>`}
+    <div class="person-actions">
+      <div class="person-actions-secondary">${compare}${button("view-person", "Chi tiết", "btn btn-outline btn-sm", `data-id="${p.id}"`)}${saveProfileButton(p)}<button type="button" class="card-menu-btn" data-action="block-user" data-id="${p.id}" title="Chặn hoặc báo cáo" aria-label="Chặn hoặc báo cáo">${svg(svgPaths.more, 16)}</button></div>
+      <div class="person-actions-primary">${primaryAction}</div>
+    </div>
+  </article>`;
+}
+function discoverEmpty() {
+  const filtered = S.area || S.search || S.hometownFilter || S.maxBudget || S.verifiedOnly;
+  return dataEmpty(
+    svg(svgPaths.search, 24),
+    filtered ? "Không có hồ sơ theo bộ lọc này" : "Chưa tìm thấy người phù hợp",
+    filtered
+      ? "Bỏ bộ lọc để xem lại danh sách đầy đủ."
+      : S.showOther
+        ? "Hiện chưa có hồ sơ nào đang hiển thị. Bạn có thể quay lại sau hoặc mời một người bạn."
+        : "Bạn có thể xem các hồ sơ khác cùng lý do hai bên chưa đủ điều kiện kết nối.",
+    filtered
+      ? button("reset-filters", "Xóa bộ lọc", "btn btn-outline")
+      : S.showOther
+        ? '<button type="button" class="btn btn-outline" data-page="referral">Mời bạn bè</button>'
+        : button("show-other-profiles", "Xem hồ sơ khác", "btn btn-outline"),
+  );
+}
+function discoverPage() {
+  let d = S.discover;
+  if (!S.me.profile.profile_complete)
+    return `${hdr("KHÁM PHÁ", "Tìm người ở ghép", "Hoàn thành hồ sơ để bắt đầu.")}<div style="margin-top:20px">${dataEmpty(svg(svgPaths.profile, 24), "Cần thiết lập hồ sơ", "Tạo hồ sơ thói quen và ngân sách trước khi tìm người phù hợp.", button("go-profile", "Hoàn thiện hồ sơ"))}</div>`;
+  return `${hdr("KHÁM PHÁ", "Tìm người ở ghép", "Hiển thị người còn đang tìm trong 72 giờ gần đây. Kết quả cập nhật theo điều kiện của bạn.", button("go-saved", `${svg(svgPaths.bookmark, 15)} Hồ sơ đã lưu`, "btn btn-outline"))}<div class="panel filter-bar-panel"><form id="filter-form"><div class="filter-grid"><div class="field"><label>Khu vực</label><select name="area"><option value="">Tất cả khu vực</option>${["Hà Đông", "Thanh Xuân", "Cầu Giấy"].map((x) => `<option value="${x}" ${S.area === x ? "selected" : ""}>${x}</option>`).join("")}</select></div><div class="field"><label>Ngân sách tối đa (nghìn đồng)</label><input type="number" name="max_budget" min="300" max="30000" step="100" placeholder="Không giới hạn" value="${S.maxBudget || ""}"></div><div class="field"><label>Trường / tên / từ khóa</label><input type="search" name="q" placeholder="Ví dụ: PTIT" value="${esc(S.search)}"></div><label class="field"><span>Quê quán</span>${hometownSelect(S.hometownFilter, "Tất cả quê quán")}</label><div class="field"><label for="discover-sort">Sắp xếp</label><select id="discover-sort" name="sort"><option value="match">Phù hợp nhất</option><option value="newest" ${S.discoverSort === "newest" ? "selected" : ""}>Cập nhật gần đây</option></select></div><div class="field"><button type="submit" class="btn btn-primary" style="width:100%">${svg(svgPaths.filter, 16)} Lọc kết quả</button></div></div><div class="filter-toggle-row"><label class="filter-check"><input type="checkbox" name="show_other" ${S.showOther ? "checked" : ""}><span>Hiện cả hồ sơ chưa đạt điều kiện (để xem lý do)</span></label><label class="filter-check"><input type="checkbox" name="verified" ${S.verifiedOnly ? "checked" : ""}><span>Chỉ hiện hồ sơ đã xác minh sinh viên</span></label></div></form></div><div class="sectionline"><h2>Kết quả tìm kiếm</h2><small class="muted">${d ? `${d.total} hồ sơ` : "Đang tải…"}</small></div>${comparisonBar()}${!d ? skeletonCards(4) : d.profiles.length ? `<div class="card-grid">${d.profiles.map(personCard).join("")}</div>` : discoverEmpty()}`;
+}
+
+function aiBadgeAndStyle(fieldKey: string) {
+  if (!S.aiExtracted) return { style: "", chip: "", evidence: "" };
+  const { draft, evidence, source } = S.aiExtracted;
+
+  let hasValue = false;
+  let quote = "";
+
+  if (fieldKey.startsWith("habits.")) {
+    const k = fieldKey.slice(7) as Habit;
+    hasValue = draft.habits?.[k] != null;
+    quote = evidence[k] || evidence[fieldKey] || evidence["habits." + k] || "";
+  } else if (fieldKey.startsWith("tolerances.")) {
+    const k = fieldKey.slice(11) as Habit;
+    hasValue = draft.tolerances?.[k] != null;
+    quote = evidence[k] || evidence[fieldKey] || evidence["tolerances." + k] || "";
+  } else {
+    hasValue = (draft as any)[fieldKey] != null;
+    quote = evidence[fieldKey] || "";
+  }
+
+  if (hasValue) {
+    const label = source === "model" ? "✦ AI" : "Gợi ý theo quy tắc";
+    const titleAttr = quote ? `title="Trích dẫn: ${esc(quote)}"` : `title="${label}"`;
+    return {
+      style: "background:var(--ai-surface);border-color:var(--ai-border);box-shadow:0 0 0 2px rgba(99,85,216,0.12);",
+      chip: `<span class="chip ${source === "model" ? "chip-ai" : "chip-rule"} ai-evidence-chip" style="cursor:help;margin-left:6px" ${titleAttr} data-evidence="${esc(quote)}">${label}</span>`,
+      evidence: quote,
+    };
+  } else {
+    return {
+      style: "border:1.5px dashed var(--warning);background:var(--warning-surface);",
+      chip: `<span class="chip tag-warning" style="margin-left:6px;border:1px dashed var(--warning-border)">Chưa rõ – bạn chọn giúp</span>`,
+      evidence: "",
+    };
+  }
+}
+
+function aiExtractPanel() {
+  const removedNotice = S.aiExtractRemoved.length
+    ? `<div class="alert" style="background:var(--brand-surface);border-color:var(--brand-border);color:var(--brand-strong);margin:12px 0;font-size:13px">Đã ẩn số điện thoại trước khi gửi cho AI (${esc(S.aiExtractRemoved.join(", "))}).</div>`
+    : "";
+  const errorNotice = S.aiExtractError
+    ? `<div class="alert danger" role="alert" style="margin:12px 0;font-size:13px">${esc(S.aiExtractError)}</div>`
+    : "";
+  const successNotice = S.aiExtracted
+    ? `<div class="alert good" style="margin:12px 0;font-size:13px">✓ Đã điền sẵn các thông tin tìm được (${S.aiExtractSource === "model" ? "✦ AI" : "Gợi ý theo quy tắc"}). Ô có màu tím nhạt là do AI điền, hover hoặc bấm vào chip để xem trích dẫn gốc. Bạn hãy kiểm tra lại và bấm Lưu.</div>`
+    : "";
+
+  return `<section class="panel panel-ai" style="margin-bottom:20px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+      <h3 style="margin:0;font-size:17.5px;color:var(--ai-strong);display:flex;align-items:center;gap:8px"><span style="color:var(--ai);line-height:1">${svg(svgPaths.spark, 18)}</span> Để AI điền giúp</h3>
+    </div>
+    <p class="muted fsmall" style="margin-top:0;line-height:1.6">Dán bài đăng bạn từng tìm phòng trên nhóm Facebook, Zalo hoặc tự mô tả ngắn bằng lời của bạn. AI sẽ phân tích để điền sẵn vào hồ sơ.</p>
+    <div class="field">
+      <textarea id="ai-extract-text" rows="3" maxlength="1500" placeholder="Ví dụ: Tìm bạn nữ ở ghép khu vực Mỗ Lao, Hà Đông. Ngân sách tầm 1.5 - 2tr/tháng, có thể chuyển vào ngay. Mình không hút thuốc, có nuôi 1 bé mèo ngoan, tính sạch sẽ gọn gàng, ngủ trước 23h. Bạn nào thấy hợp nhắn mình nhé!">${esc(S.aiExtractText)}</textarea>
+    </div>
+    <label class="consent-check-label" style="margin:10px 0 14px">
+      <input type="checkbox" id="ai-extract-consent" ${S.aiExtractConsent ? "checked" : ""}>
+      <span>Gửi đoạn văn đã ẩn số điện thoại, email, link cho AI để phân tích</span>
+    </label>
+    ${removedNotice}
+    ${errorNotice}
+    ${successNotice}
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <button type="button" class="btn btn-ai btn-sm" data-action="extract-profile" ${S.aiExtractLoading ? "disabled" : ""}>
+        ${S.aiExtractLoading ? `${svg(svgPaths.loader, 14)} Đang phân tích…` : `${svg(svgPaths.spark, 14)} AI điền giúp`}
+      </button>
+      ${S.aiExtracted ? button("clear-ai-extract", "Xóa gợi ý", "btn btn-outline btn-sm") : ""}
+    </div>
+  </section>`;
+}
+
+function habitQuestions(p: Profile, required = false) {
+  return `<p class="muted">Chọn câu gần nhất với cách bạn sinh hoạt gần đây.</p>
+    ${traits.map(({ k, question, options }) => `<fieldset class="match-question">
+      <legend>${question}</legend><div class="match-answers">${options.map((answer, i) => `<label>
+        <input type="radio" name="habit-${k}" data-match-habit="${k}" value="${i + 1}"
+          ${p.habits[k] === i + 1 ? "checked" : ""} ${required ? "required" : ""}>
+        <span>${answer}</span></label>`).join("")}</div></fieldset>`).join("")}`;
+}
+
+const priorities = ["Rất ít quan trọng", "Ít quan trọng", "Bình thường", "Quan trọng", "Rất quan trọng"];
+function answerOptions(options: readonly string[], selected: number) {
+  return options.map((answer, i) => `<option value="${i + 1}" ${selected === i + 1 ? "selected" : ""}>${answer}</option>`).join("");
+}
+
+function preferenceQuestions(p: Profile) {
+  return `<p class="muted">Với từng chủ đề, bạn có thể sống cùng người có thói quen trong khoảng nào?
+    Chọn cùng một câu ở cả hai đầu nếu bạn chỉ chấp nhận câu đó.</p>
+    ${traits.map(({ k, name, options }) => {
+      const [start, end] = p.tolerances[k];
+      return `<fieldset class="match-question"><legend>${name} của người ở cùng</legend>
+        <div class="match-limits">
+          <label class="field"><span>Chấp nhận từ</span><select data-range="${k}" data-side="0" required>
+            <option value="">Chọn câu đầu</option>${answerOptions(options, start)}</select></label>
+          <label class="field"><span>Đến</span><select data-range="${k}" data-side="1" required>
+            <option value="">Chọn câu cuối</option>${answerOptions(options, end)}</select></label>
+        </div><div class="match-priority">
+          <label class="field"><span>Mức độ quan trọng</span><select data-match-weight="${k}">
+            ${answerOptions(priorities, p.weights[k])}</select></label>
+          ${button("accept-all-habits", "Chấp nhận mọi mức", "btn btn-outline btn-sm", `data-id="${k}"`)}
+        </div></fieldset>`;
+    }).join("")}
+    <p class="side-note">Điểm ghép đôi dựa trên cách thói quen của mỗi người khớp với câu trả lời của người kia. Tiêu chí bạn coi trọng hơn sẽ ảnh hưởng nhiều hơn đến điểm.</p>`;
+}
+
+function lifestyleDraftSummaryHtml() {
+  const picked: { topic: string; answer: string }[] = [];
+  for (const { id, topic, options } of scenarios) {
+    const ans = S.lifestyleDraft[id] ?? 0;
+    if (ans >= 1 && ans <= options.length) {
+      picked.push({ topic, answer: options[ans - 1] });
+    }
+  }
+  if (!picked.length) {
+    return `<span class="fsmall muted">Chưa chọn tình huống nào · Hiện các cặp sẽ tính mức mặc định +7/${SCORE_WEIGHTS.lifestyle} điểm. Hãy chọn ít nhất 5 câu để đối chiếu chính xác hơn.</span>`;
+  }
+  return `<span class="fsmall"><b>Đã thiết lập ${picked.length}/${scenarios.length} nguyên tắc:</b></span>` +
+    picked
+      .map((item) => `<span class="tiny-tag lifestyle-pill">${esc(item.topic)}: ${esc(item.answer)}</span>`)
+      .join("");
+}
+
+function lifestyleQuestions() {
+  return `<p class="muted">Hãy hình dung bạn sắp ở chung. Chọn cách bạn thực sự muốn áp dụng.
+    Nếu chưa chắc, bạn có thể để lại để trao đổi sau.</p>
+    <div class="lifestyle-impact-banner">
+      <div class="lifestyle-impact-grid">
+        <div class="lifestyle-impact-card"><strong>+${SCORE_WEIGHTS.lifestyle}/90 điểm Khám phá</strong>Tác động trực tiếp đến điểm xếp hạng tổng khi tìm bạn ở ghép.</div>
+        <div class="lifestyle-impact-card"><strong>Hiển thị chủ đề cần bàn</strong>Thẻ &amp; trang Chi tiết liệt kê sẵn điểm dễ lệch nhau trước khi hai bạn dọn vào.</div>
+        <div class="lifestyle-impact-card"><strong>Nền cho Thử sống chung trước</strong>Giúp AI &amp; phần mô phỏng trong Chat chọn đúng tình huống cần thống nhất trước.</div>
+      </div>
+      <div id="lifestyle-live-preview" class="lifestyle-live-preview">${lifestyleDraftSummaryHtml()}</div>
+    </div>
+    <p class="fsmall muted">Người khác chỉ thấy số câu trùng và chủ đề cần bàn, không thấy từng câu trả lời riêng của bạn.</p>
+    <div class="lifestyle-scenarios-grid">
+    ${scenarios.map(({ id, topic, prompt, options }, i) => `<label class="field match-scenario">
+      <span class="eyebrow">${i + 1}. ${topic}</span><strong>${prompt}</strong>
+      <select data-scenario="${id}"><option value="">Chưa rõ, muốn trao đổi sau</option>
+      ${answerOptions(options, S.lifestyleDraft[id] ?? 0)}</select></label>`).join("")}
+    </div>`;
+}
+
+const setupTitles = ["Nơi bạn muốn ở", "Cách bạn sinh hoạt", "Người ở cùng", "Tình huống ở chung", "Giới thiệu và lưu"];
+const setupReviewStep = setupTitles.length - 1;
+const supportedAreas = ["Hà Đông", "Thanh Xuân", "Cầu Giấy"];
+
+function catalogOption(value: string, label: string, selected: string) {
+  return `<option value="${esc(value)}"${value === selected ? " selected" : ""}>${esc(label)}</option>`;
+}
+
+function hometownSelect(value: string, placeholder: string) {
+  const selected = catalogHometown(value) ?? value;
+  const legacy = catalogHometown(value) === undefined ? catalogOption(value, `Đã lưu trước đây: ${value}`, selected) : "";
+  return `<select name="hometown">${catalogOption("", placeholder, selected)}${legacy}
+    <optgroup label="Tỉnh và thành phố hiện nay">${HOMETOWNS.map((name) => catalogOption(name, name, selected)).join("")}</optgroup>
+    <optgroup label="Tên trước sắp xếp">${FORMER_HOMETOWNS.map((name) => catalogOption(name, name, selected)).join("")}</optgroup></select>`;
+}
+
+function hometownField(value: string) {
+  return `<label class="field"><span>Quê quán (tùy chọn)</span>${hometownSelect(value, "Chưa chọn tỉnh hoặc thành phố")}
+    <small class="muted">Thông tin này hiển thị trên hồ sơ. Cùng quê được cộng 2 điểm.</small></label>`;
+}
+
+function schoolField(value: string) {
+  const selected = catalogSchool(value) ?? value;
+  const legacy = catalogSchool(value) === undefined ? catalogOption(value, `Đã lưu trước đây: ${value}`, selected) : "";
+  return `<label class="field"><span>Trường và cơ sở học (tùy chọn)</span><select name="school">
+    ${catalogOption("", "Chưa chọn trường", selected)}${catalogOption(NO_SCHOOL, "Đang đi làm / không đi học", selected)}
+    ${catalogOption(OTHER_SCHOOL, OTHER_SCHOOL, selected)}${legacy}
+    <optgroup label="Cơ sở tại Hà Nội">${SCHOOL_CAMPUSES.map(({ value, label }) => catalogOption(value, label, selected)).join("")}</optgroup>
+    </select><small class="muted">Chọn đúng cơ sở bạn thường đến để tính điểm theo vị trí trường.</small></label>`;
+}
+
+function setupPage() {
+  const p = S.profileDraft;
+  const step = S.setupStep;
+  const field = (label: string, name: string, attrs: string, value: string | number) =>
+    `<label class="field"><span>${label}</span><input name="${name}" ${attrs} value="${esc(value)}"></label>`;
+  const choice = (name: string, value: string, options: string[]) =>
+    `<select name="${name}">${options.map((option) => `<option ${option === value ? "selected" : ""}>${esc(option)}</option>`).join("")}</select>`;
+  const basics = `<div class="setup-fields">
+    ${field("Tên hiển thị", "name", 'required minlength="2" maxlength="60" autocomplete="nickname"', p.name)}
+    ${field("Tuổi", "age", 'required type="number" min="18" max="80"', p.age || "")}
+    <label class="field"><span>Khu vực tìm phòng${aiBadgeAndStyle("area").chip}</span>${choice("area", p.area, supportedAreas)}</label>
+    ${schoolField(p.school)}
+    ${hometownField(p.hometown)}
+    ${field("Ngân sách từ (nghìn đồng/tháng)", "budget_min", 'required type="number" min="300" max="30000"', p.budget_min)}
+    ${field("Ngân sách đến (nghìn đồng/tháng)", "budget_max", 'required type="number" min="300" max="30000"', p.budget_max)}
+    ${field("Số ngày nữa bạn có thể chuyển vào", "move_days", 'required type="number" min="0" max="365"', p.move_days)}
+    </div><p class="fsmall muted">Ví dụ 2.500.000đ/tháng thì nhập 2500. Nếu có thể chuyển ngay, nhập 0 ngày.</p>`;
+  const review = `<div class="setup-summary"><strong>${esc(p.area)}</strong><span>${money(p.budget_min * 1000)}–${money(p.budget_max * 1000)}/tháng</span><span>${p.move_days === 0 ? "Có thể chuyển ngay" : `Chuyển sau khoảng ${p.move_days} ngày`}</span></div>
+    <details class="setup-question-summary"><summary>Xem lại câu trả lời dùng để ghép đôi</summary><ul>
+    ${traits.map(({ k, name, options }) => {
+      const [start, end] = p.tolerances[k];
+      const range = start === end ? options[start - 1] : `từ “${options[start - 1]}” đến “${options[end - 1]}”`;
+      return `<li><strong>${name}</strong><br>Bạn: ${options[p.habits[k] - 1]}<br>Người ở cùng: ${range}</li>`;
+    }).join("")}</ul></details>
+    <div class="setup-fields">
+    <label class="field"><span>Giới tính (tùy chọn)</span>${choice("gender", p.gender, ["Không công khai", "Nam", "Nữ", "Khác"])}</label>
+    <label class="field"><span>Ưu tiên bạn cùng phòng</span>${choice("preferred_gender", p.preferred_gender, ["Không quan trọng", "Nam", "Nữ", "Khác"])}</label></div>
+    <label class="field"><span>Giới thiệu ngắn (tùy chọn)</span><textarea name="bio" rows="3" maxlength="600" placeholder="Điều gì giúp bạn cảm thấy thoải mái khi ở chung?">${esc(p.bio)}</textarea></label>
+    ${button("open-ai", "✦ Gợi ý lời giới thiệu", "btn btn-outline btn-sm", 'data-status="bio"')}
+    <fieldset class="setup-checks"><legend>Điều kiện ở chung</legend>
+    ${([["smoking", "Tôi có hút thuốc"], ["no_smoking", "Tôi muốn ở cùng người không hút thuốc"], ["pets", "Tôi đang nuôi thú cưng"], ["no_pets", "Tôi muốn ở cùng người không nuôi thú cưng"]] as const)
+      .map(([key, label]) => `<label><input type="checkbox" name="${key}" ${p[key] ? "checked" : ""}> ${label}</label>`).join("")}</fieldset>
+    <label class="setup-visibility"><input type="checkbox" name="active" ${p.active ? "checked" : ""}>
+    <span><strong>Hiển thị hồ sơ để người khác tìm thấy tôi</strong><small>Bạn vẫn có thể xem gợi ý nếu bỏ chọn. Có thể đổi trong Hồ sơ của tôi.</small></span></label>`;
+  return `<div class="setup-shell">${hdr("BẮT ĐẦU", "Thiết lập hồ sơ ở ghép", "Bạn có thể chỉnh lại thông tin bất cứ lúc nào.")}${aiExtractPanel()}
+    <ol class="setup-progress">${setupTitles.map((title, i) =>
+      `<li ${i === step ? 'aria-current="step"' : ""}><span>${i < step ? "✓" : i + 1}</span>${title}</li>`).join("")}</ol>
+    <section class="panel setup-panel"><div class="eyebrow">BƯỚC ${step + 1}/${setupTitles.length}</div>
+    <h2 id="setup-title" tabindex="-1">${setupTitles[step]}</h2>
+    <form id="setup-form">${[basics, habitQuestions(p, true), preferenceQuestions(p), lifestyleQuestions(), review][step]}
+    ${S.setupError ? `<p class="alert danger" role="alert">${esc(S.setupError)}</p>` : ""}
+    <div class="setup-controls">${step ? button("setup-back", "← Quay lại", "btn btn-outline") : ""}
+    <button type="submit" class="btn btn-primary" ${S.busy ? "disabled" : ""}>${step === setupReviewStep ? (S.busy ? "Đang lưu…" : "Lưu và xem gợi ý →") : "Tiếp tục →"}</button></div>
+    </form></section></div>`;
+}
+const verificationDocuments: Record<VerificationDocumentType, { label: string; redaction: string }> = {
+  student_card: {
+    label: "Thẻ sinh viên",
+    redaction: "Chỉ để rõ họ tên và tên trường. Che mã sinh viên, ảnh chân dung, mã QR, mã vạch và các thông tin khác.",
+  },
+  enrollment_certificate: {
+    label: "Giấy chứng nhận nhập học",
+    redaction: "Chỉ để rõ tiêu đề giấy chứng nhận, họ tên và tên trường. Che mã hồ sơ, số giấy tờ, ngày sinh, địa chỉ và các thông tin khác.",
+  },
+  citizen_id: {
+    label: "Thẻ CCCD",
+    redaction: "Chỉ gửi mặt có họ tên. Để rõ tiêu đề thẻ và họ tên. Che số định danh, ảnh chân dung, ngày sinh, địa chỉ, mã QR và các thông tin khác.",
+  },
+};
+
+function studentVerificationPanel() {
+  const verification = S.verification;
+  const request = verification?.request;
+  const profile = S.me.profile;
+  const schoolSelected = Boolean(schoolCampus(profile.school));
+  const defaultDocument = schoolSelected ? "student_card" : "citizen_id";
+  const statuses = {
+    pending: "Đang chờ duyệt",
+    approved: request?.document_type === "citizen_id" ? "Đã xác minh tên trên CCCD" : "Đã xác minh sinh viên",
+    rejected: "Cần gửi lại. Kiểm tra ảnh rõ và thông tin cần đối chiếu trùng với hồ sơ.",
+    expired: "Yêu cầu đã hết hạn. Bạn có thể gửi ảnh mới.",
+  };
+  let status = request
+    ? statuses[request.status]
+    : "Bạn chưa gửi yêu cầu xác minh.";
+  if (request?.status === "approved" && !verification.profile_matches) {
+    status = "Thông tin cần xác minh đã thay đổi. Gửi ảnh mới để xác minh lại.";
+  }
+  const canUpload =
+    verification &&
+    request?.status !== "pending" &&
+    !(request?.status === "approved" && verification.profile_matches);
+  const upload =
+    canUpload && profile.profile_complete
+      ? `<form id="student-verification-form">
+        <div class="field"><label for="verification-document-type">Loại giấy tờ</label>
+        <select id="verification-document-type" name="document_type" required>${Object.entries(verificationDocuments).map(([value, doc]) => `<option value="${value}" ${value === defaultDocument ? "selected" : ""} ${!schoolSelected && value !== "citizen_id" ? "disabled" : ""}>${doc.label}</option>`).join("")}</select>
+        ${schoolSelected ? "" : '<small class="muted">Chọn và lưu tên trường để gửi giấy tờ xác minh sinh viên.</small>'}</div>
+        <p id="verification-redaction" class="muted fsmall" aria-live="polite">${verificationDocuments[defaultDocument].redaction}</p>
+        <div class="field"><label for="student-card">Ảnh giấy tờ của ${esc(profile.name)}</label>
+        <input id="student-card" name="card" type="file" accept="image/jpeg,image/png" aria-describedby="verification-redaction" required>
+        <div id="student-card-preview-slot"></div></div>
+        <label class="consent-check-label" style="margin:10px 0 4px">
+          <input type="checkbox" name="consent" required>
+          <span>Tôi đã che thông tin theo hướng dẫn và đồng ý cho quản trị viên xem ảnh để đối chiếu.</span>
+        </label>
+        <button type="submit" class="btn btn-primary" style="margin-top:12px">Gửi ảnh để xác minh</button>
+      </form>`
+      : canUpload
+        ? '<p class="muted">Lưu hồ sơ ở tab Thông tin &amp; AI để gửi ảnh.</p>'
+        : "";
+  const remove =
+    request && ["pending", "approved"].includes(request.status)
+      ? button(
+          "remove-student-verification",
+          request.status === "pending" ? "Rút yêu cầu" : "Gỡ xác minh",
+          "btn btn-outline btn-sm",
+          `data-id="${esc(request.id)}"`,
+        )
+      : "";
+  return `<section id="student-verification" class="panel" style="max-width:720px">
+    <div class="sectionline" style="margin:0 0 10px"><h2>Xác minh giấy tờ</h2><span class="chip ${request?.status === "approved" && verification?.profile_matches ? "accepted" : request?.status === "pending" ? "pending" : ""}">${request?.status === "approved" && verification?.profile_matches ? "✓ Đã xác minh" : request?.status === "pending" ? "Đang chờ duyệt" : "Tùy chọn"}</span></div>
+    <p class="muted fsmall" style="line-height:1.55">Thẻ sinh viên và giấy chứng nhận nhập học dùng để xác minh sinh viên. CCCD dùng để đối chiếu họ tên. Gửi một ảnh JPEG hoặc PNG, tối đa 4 MB. Hệ thống xóa ảnh khi quản trị viên xử lý, khi bạn rút yêu cầu hoặc khi hết hạn sau 7 ngày.</p>
+    <p aria-live="polite" style="margin:10px 0 12px"><b>${esc(verification ? status : "Đang tải trạng thái xác minh…")}</b></p>
+    ${request ? `<p class="fsmall muted">Giấy tờ đã chọn: ${verificationDocuments[request.document_type].label}</p>` : ""}
+    ${upload}${remove}
+  </section>`;
+}
+
+function studentVerificationQueue() {
+  const requests = S.verificationQueue?.requests ?? [];
+  return `<div class="sectionline"><h2>Giấy tờ chờ duyệt</h2></div><section class="panel">
+    <p class="muted">Đối chiếu họ tên và tên trường trên giấy tờ sinh viên. Với CCCD, chỉ đối chiếu họ tên. Yêu cầu gửi lại nếu ảnh thiếu thông tin cần đối chiếu hoặc còn hiện thông tin cần che.</p>
+    ${
+      requests.length
+        ? requests
+            .map(
+              (request) => `<div class="list-row">
+      <div><b>${esc(request.name)}${request.school ? ` · ${esc(request.school)}` : ""}</b><p class="fsmall muted">${verificationDocuments[request.document_type].label} · ${date(request.created)}
+      ${request.profile_matches ? "" : " · Thông tin cần xác minh đã thay đổi"}</p>
+      <a href="/api/admin/student-verifications/${encodeURIComponent(request.id)}/image" target="_blank"
+        rel="noopener noreferrer">Mở ảnh giấy tờ</a></div>
+      <div>${button(
+        "review-student-verification",
+        "Duyệt giấy tờ",
+        "btn btn-primary btn-sm",
+        `data-id="${esc(request.id)}" data-status="approve" ${request.profile_matches ? "" : "disabled"}`,
+      )}
+      ${button(
+        "review-student-verification",
+        "Yêu cầu gửi lại",
+        "btn btn-outline btn-sm",
+        `data-id="${esc(request.id)}" data-status="reject"`,
+      )}</div>
+    </div>`,
+            )
+            .join("")
+        : '<p class="muted">Chưa có giấy tờ chờ duyệt.</p>'
+    }
+  </section>`;
+}
+function profileCompleteness(p: Profile) {
+  let score = 0;
+  const missing: string[] = [];
+  if (p.name.trim().length >= 2) score += 7;
+  if (Number(p.age) >= 18) score += 5;
+  if (p.area) score += 5;
+  if (p.budget_min > 0 && p.budget_max >= p.budget_min) score += 6;
+  if (p.school.trim()) score += 6; else missing.push("trường hoặc tình trạng đi học");
+  if (p.bio.trim().length >= 15) score += 6; else missing.push("giới thiệu ngắn");
+
+  const validHabits = traits.filter(({ k }) => p.habits[k] >= 1 && p.habits[k] <= 5).length;
+  score += Math.round((validHabits / traits.length) * 25);
+  if (validHabits < traits.length) missing.push("thói quen sinh hoạt");
+
+  const validTols = traits.filter(({ k }) => {
+    const [s, e] = p.tolerances[k];
+    return s >= 1 && e >= s && e <= 5;
+  }).length;
+  score += Math.round((validTols / traits.length) * 25);
+  if (validTols < traits.length) missing.push("ranh giới người ở cùng");
+
+  const lifestyleAnswered = scenarios.filter(({ id }) => (S.lifestyleDraft[id] ?? 0) >= 1).length;
+  score += Math.round((Math.min(lifestyleAnswered, 5) / 5) * 15);
+  if (lifestyleAnswered < 5) missing.push("tình huống ở chung");
+
+  return { pct: Math.min(100, score), missing, lifestyleAnswered };
+}
+
+function unifiedHabitCards(p: Profile) {
+  return `<div class="habit-topics-grid">${traits.map(({ k, name, question, options }) => {
+    const [start, end] = p.tolerances[k];
+    return `<section class="habit-topic-card">
+      <div class="habit-topic-head">
+        <div><h3>${name}</h3><p class="habit-topic-sub">${question}</p></div>
+      </div>
+      <div class="habit-topic-block">
+        <span class="habit-block-label">Thói quen của bạn</span>
+        <div class="match-answers">${options.map((answer, i) => `<label>
+          <input type="radio" name="habit-${k}" data-match-habit="${k}" value="${i + 1}" ${p.habits[k] === i + 1 ? "checked" : ""}>
+          <span>${answer}</span></label>`).join("")}</div>
+      </div>
+      <div class="habit-topic-block" style="padding-top:10px;border-top:1px solid var(--border-subtle)">
+        <span class="habit-block-label">Khoảng bạn chấp nhận ở người ở cùng</span>
+        <div class="match-limits">
+          <label class="field"><span>Chấp nhận từ</span><select data-range="${k}" data-side="0" required>
+            <option value="">Chọn câu đầu</option>${answerOptions(options, start)}</select></label>
+          <label class="field"><span>Đến</span><select data-range="${k}" data-side="1" required>
+            <option value="">Chọn câu cuối</option>${answerOptions(options, end)}</select></label>
+        </div>
+        <div class="match-priority">
+          <label class="field"><span>Mức độ quan trọng</span><select data-match-weight="${k}">
+            ${answerOptions(priorities, p.weights[k])}</select></label>
+          ${button("accept-all-habits", "Chấp nhận mọi mức", "btn btn-outline btn-sm", `data-id="${k}"`)}
+        </div>
+      </div>
+    </section>`;
+  }).join("")}</div>
+  <p class="side-note" style="margin-top:16px">Điểm ghép đôi dựa trên cách thói quen của hai bạn khớp với ranh giới của nhau. Chủ đề bạn chọn quan trọng hơn sẽ chiếm trọng số cao hơn.</p>`;
+}
+
+function profilePage() {
+  const u = S.me.user;
+  const p = S.profileDraft || S.me.profile;
+  const tab = S.profileTab;
+  const { pct, missing, lifestyleAnswered } = profileCompleteness(p);
+  const vReq = S.verification?.request;
+  const verifiedBadge = vReq?.status === "approved" && S.verification?.profile_matches
+    ? `<span class="chip accepted">${svg(svgPaths.checkCircle, 13)} ${vReq.document_type === "citizen_id" ? "Đã xác minh tên trên CCCD" : "Đã xác minh sinh viên"}</span>`
+    : vReq?.status === "pending"
+      ? '<span class="chip pending">Chờ duyệt giấy tờ</span>'
+      : "";
+
+  const saveBar = `<div class="profile-save-bar">
+    <span class="fsmall">Thay đổi ở các tab được giữ tạm cho tới khi bạn bấm Lưu.</span>
+    <button class="btn btn-primary" type="submit">✓ Lưu toàn bộ hồ sơ</button>
+  </div>`;
+
+  let bodyHtml = "";
+  if (tab === "basics") {
+    bodyHtml = `${aiExtractPanel()}
+      <form id="profile-form">
+        <div class="form-layout">
+          <section class="panel">
+            <div class="sectionline" style="margin:0 0 14px"><h2>Thông tin &amp; Ngân sách</h2><span class="chip">Cơ bản</span></div>
+            <div class="field"><label>Tên hiển thị</label><input required maxlength="60" name="name" value="${esc(p.name || u.name)}"></div>
+            <div class="setup-fields">
+              <div class="field"><label>Tuổi</label><input required type="number" name="age" min="18" max="80" value="${p.age}"></div>
+              ${schoolField(p.school)}
+              ${hometownField(p.hometown)}
+              <div class="field"><label>Khu vực${aiBadgeAndStyle("area").chip}</label><select name="area">${["Hà Đông", "Thanh Xuân", "Cầu Giấy"].map((x) => `<option ${p.area === x ? "selected" : ""}>${x}</option>`).join("")}</select></div>
+              <div class="field"><label>Giới tính (tùy chọn)</label><select name="gender">${["Không công khai", "Nam", "Nữ", "Khác"].map((x) => `<option ${p.gender === x ? "selected" : ""}>${x}</option>`).join("")}</select></div>
+              <div class="field"><label>Ưu tiên bạn cùng phòng</label><select name="preferred_gender">${["Không quan trọng", "Nam", "Nữ", "Khác"].map((x) => `<option ${p.preferred_gender === x ? "selected" : ""}>${x}</option>`).join("")}</select></div>
+              <div class="field"><label>Ngân sách tối thiểu (nghìn đồng)${aiBadgeAndStyle("budget_min").chip}</label><input required type="number" name="budget_min" min="300" max="30000" step="100" value="${p.budget_min}"></div>
+              <div class="field"><label>Ngân sách tối đa (nghìn đồng)</label><input required type="number" name="budget_max" min="300" max="30000" step="100" value="${p.budget_max}"></div>
+            </div>
+            <div class="field" style="margin-bottom:0"><label>Dự kiến chuyển đến sau (ngày)${aiBadgeAndStyle("move_days").chip}</label><input required type="number" name="move_days" min="0" max="365" value="${p.move_days}"></div>
+          </section>
+          <section class="panel">
+            <div class="sectionline" style="margin:0 0 14px"><h2>Giới thiệu &amp; Ranh giới nhanh</h2></div>
+            <div class="field"><label>Giới thiệu ngắn (không ghi số điện thoại)</label><textarea name="bio" maxlength="600" rows="4" placeholder="Mình tìm bạn ở ghép lâu dài...">${esc(p.bio || "")}</textarea><div style="margin-top:8px">${button("open-ai", "✦ Viết giới thiệu", "btn btn-outline btn-sm ai-trigger", `data-status="bio"`)}</div></div>
+            <div class="profile-switches">
+              <label class="switch-label"><span>Không muốn ở cùng người hút thuốc</span><input type="checkbox" name="no_smoking" ${p.no_smoking ? "checked" : ""}></label>
+              <label class="switch-label"><span>Tôi có hút thuốc</span><input type="checkbox" name="smoking" ${p.smoking ? "checked" : ""}></label>
+              <label class="switch-label"><span>Không muốn ở cùng người nuôi thú cưng</span><input type="checkbox" name="no_pets" ${p.no_pets ? "checked" : ""}></label>
+              <label class="switch-label"><span>Tôi đang nuôi thú cưng</span><input type="checkbox" name="pets" ${p.pets ? "checked" : ""}></label>
+              <label class="switch-label"><span>Cho phép hiển thị hồ sơ tìm bạn</span><input type="checkbox" name="active" ${p.active ? "checked" : ""}></label>
+            </div>
+          </section>
+        </div>
+        ${saveBar}
+      </form>`;
+  } else if (tab === "habits") {
+    bodyHtml = `<form id="profile-form">${unifiedHabitCards(p)}${saveBar}</form>`;
+  } else if (tab === "lifestyle") {
+    bodyHtml = `<form id="profile-form">
+      <section class="panel">
+        <div class="sectionline" style="margin:0 0 8px"><h2>Tình huống sống chung</h2><span id="lifestyle-panel-count" class="chip ${lifestyleAnswered >= 5 ? "accepted" : ""}">${lifestyleAnswered}/${scenarios.length} câu đã chọn</span></div>
+        ${lifestyleQuestions()}
+      </section>
+      ${saveBar}
+    </form>`;
+  } else {
+    bodyHtml = studentVerificationPanel();
+  }
+
+  return `<div class="profile-header-bar">
+      ${hdr("HỒ SƠ CÁ NHÂN", "Rõ thói quen, rõ ranh giới", "Hồ sơ chi tiết giúp gợi ý ghép đôi chính xác và trò chuyện đúng trọng tâm.", verifiedBadge)}
+      <div class="profile-progress-card">
+        <div class="profile-progress-meta">
+          <div class="profile-progress-head">
+            <strong>Độ hoàn thiện hồ sơ: ${pct}%</strong>
+            <span class="fsmall">${missing.length ? `Còn bổ sung: ${missing.slice(0, 2).join(", ")}` : "Hồ sơ đầy đủ, sẵn sàng ghép đôi"}</span>
+          </div>
+          <div class="profile-progress-bar"><span style="width:${pct}%"></span></div>
+        </div>
+        ${tab !== "verification" ? '<button type="submit" form="profile-form" class="btn btn-primary btn-sm">✓ Lưu hồ sơ</button>' : ""}
+      </div>
+    </div>
+    <div class="profile-tabs-shell">
+      <div class="profile-tabs" role="tablist" aria-label="Các mục hồ sơ">
+        <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "basics"}" data-action="switch-profile-tab" data-tab="basics">Thông tin &amp; AI</button>
+        <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "habits"}" data-action="switch-profile-tab" data-tab="habits">Thói quen &amp; Bạn cùng phòng</button>
+        <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "lifestyle"}" data-action="switch-profile-tab" data-tab="lifestyle">Tình huống ở chung <span class="tab-pill-count">${lifestyleAnswered}/${scenarios.length}</span></button>
+        <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "verification"}" data-action="switch-profile-tab" data-tab="verification">Xác minh giấy tờ</button>
+      </div>
+    </div>
+    ${bodyHtml}`;
+}
+
+function settingsPage() {
+  const u = S.me.user;
+  const p = S.me.profile;
+  return `${hdr("CÀI ĐẶT", "Tài khoản & Quyền riêng tư", "Quản lý thông tin đăng nhập, bảo mật và quyền dữ liệu cá nhân.")}
+    <div style="max-width:860px;margin-top:20px;display:flex;flex-direction:column;gap:20px">
+      <div class="panel">
+        <div class="sectionline" style="margin-top:0">
+          <h2>Thông tin tài khoản</h2>
+          <span class="chip accepted">Hoạt động</span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:16px;margin:16px 0">
+          <div>
+            <div class="muted fsmall" style="margin-bottom:4px">Tên hiển thị</div>
+            <strong style="font-size:15px;color:var(--text)">${esc(u.name)}</strong>
+          </div>
+          <div>
+            <div class="muted fsmall" style="margin-bottom:4px">Email đăng ký</div>
+            <strong style="font-size:15px;color:var(--text)">${esc(u.email)}</strong>
+          </div>
+          <div>
+            <div class="muted fsmall" style="margin-bottom:4px">Gói dịch vụ</div>
+            <strong style="font-size:15px;color:var(--brand)">${esc(planLabel(S.me.limits.plan))}</strong>
+          </div>
+          <div>
+            <div class="muted fsmall" style="margin-bottom:4px">Trạng thái hồ sơ</div>
+            <strong style="font-size:15px;color:${p.active ? "var(--brand)" : "var(--muted)"}">
+              ${p.active ? "● Đang bật tìm kiếm" : "○ Đã tạm ẩn"}
+            </strong>
+          </div>
+        </div>
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+          <div>
+            <strong style="font-size:14px">Đăng nhập bằng Google</strong>
+            <p class="muted fsmall" style="margin:2px 0 0">Liên kết tài khoản Google để đăng nhập nhanh không cần mật khẩu.</p>
+          </div>
+          <div>${googleAccountAction()}</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="sectionline" style="margin-top:0">
+          <h2>Quyền của bạn</h2>
+          <span class="chip chip-warning">Vùng nhạy cảm</span>
+        </div>
+        <p class="muted fsmall" style="margin:6px 0 16px;line-height:1.6">
+          Bạn có toàn quyền kiểm soát dữ liệu cá nhân theo quy định quyền riêng tư. Bạn có thể xuất toàn bộ bản sao dữ liệu của mình hoặc xóa vĩnh viễn tài khoản khỏi hệ thống.
+        </p>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+          ${button("export", "⇩ Xuất dữ liệu cá nhân (JSON)", "btn btn-outline")}
+          ${button("delete-account", "Xóa tài khoản", "btn btn-danger")}
+        </div>
+      </div>
+    </div>`;
+}
+function inboxPage() {
+  const all = S.invites?.invites || [];
+  const needsAttention = (r: ApiResponses["/invites"]["invites"][number]) =>
+    r.unread > 0 ||
+    !!r.meeting_waiting ||
+    (r.status === "pending" && r.to_id === S.me.user.id);
+  const a = all.filter(
+    (r) =>
+      S.inboxFilter === "all" ||
+      (S.inboxFilter === "attention"
+        ? needsAttention(r)
+        : r.status === "accepted"),
+  );
+  const filters = (
+    [
+      ["all", "Tất cả"],
+      ["attention", `Cần xem (${all.filter(needsAttention).length})`],
+      ["accepted", "Đã kết nối"],
+    ] as const
+  )
+    .map(([id, label]) =>
+      button(
+        "inbox-filter",
+        label,
+        S.inboxFilter === id
+          ? "btn btn-primary btn-sm"
+          : "btn btn-outline btn-sm",
+        `data-status="${id}" aria-pressed="${S.inboxFilter === id}"`,
+      ),
+    )
+    .join("");
+  return `${hdr("KẾT NỐI HAI CHIỀU", "Lời mời và trò chuyện", "Chỉ khi hai người đồng ý mới được mở cuộc trò chuyện riêng.")}<nav class="connection-actions inbox-filters" aria-label="Lọc kết nối">${filters}</nav><div class="sectionline"><h2>Các kết nối</h2><small>${a.length} lời mời</small></div>${
+    a.length
+      ? a
+          .map((r) => {
+            let incoming = r.to_id === S.me.user.id;
+            let peer = incoming ? r.from_name : r.to_name;
+            return `<div class="message-row">${avatar(peer, "purple")}<div class="info"><b>${esc(peer)} ${badge(r.status)}</b>${r.unread ? ` <span class="chip accepted">${r.unread} tin mới</span>` : ""}${r.meeting_waiting ? ` <span class="chip pending">Có lịch hẹn cần phản hồi</span>` : ""}<p>${incoming ? "Người này muốn kết nối với bạn" : "Bạn đã gửi lời mời"} · ${date(r.created)}</p>${r.listing_title ? `<p>Tin ở ghép: ${esc(r.listing_title)}</p>` : ""}</div><div class="buttons">${r.status === "pending" ? (incoming ? `${button("respond", `${svg(svgPaths.check, 14)} Chấp nhận`, "btn btn-primary btn-sm", `data-id="${r.id}" data-status="accepted"`)}${button("respond", "Từ chối", "btn btn-outline btn-sm", `data-id="${r.id}" data-status="declined"`)}` : button("respond", "Hủy lời mời", "btn btn-outline btn-sm", `data-id="${r.id}" data-status="cancelled"`)) : r.status === "accepted" ? `${button("open-chat", `${svg(svgPaths.inbox, 14)} Trò chuyện`, "btn btn-primary btn-sm", `data-id="${r.id}"`)}${button("new-house", `${svg(svgPaths.home, 14)} Tạo Góc sống chung`, "btn btn-outline btn-sm", `data-id="${r.id}"`)}` : ""}</div></div>`;
+          })
+          .join("")
+      : dataEmpty(
+          svg(svgPaths.mail, 26),
+          S.inboxFilter === "attention"
+            ? "Bạn đã xem hết hoạt động mới"
+            : "Chưa có kết nối ở mục này",
+          "Khi có lời mời, tin nhắn hoặc lịch hẹn mới, bạn có thể xem tại đây.",
+          button("go-discover", "Khám phá hồ sơ"),
+        )
+  }<div class="side-note" style="margin-top:15px">Lời mời chưa được phản hồi sẽ tự hết hạn sau 48 giờ và được hoàn lượt. Bạn có thể báo cáo hoặc chặn người dùng nếu cảm thấy không an toàn.</div>`;
+}
+function meetingPanel(chat: ApiResponses["/messages"]) {
+  const now = Date.now() / 1000;
+  const meeting =
+    chat.meetings.find(
+      (m) =>
+        m.starts_at > now &&
+        (m.status === "pending" || m.status === "confirmed"),
+    ) ?? chat.meetings[0];
+  const upcoming =
+    meeting &&
+    meeting.starts_at > now &&
+    (meeting.status === "pending" || meeting.status === "confirmed");
+  const statuses = {
+    pending: "Chờ phản hồi",
+    confirmed: "Đã xác nhận",
+    declined: "Đã từ chối",
+    cancelled: "Đã hủy",
+    expired: "Đã hết hạn",
+  };
+  const action = (label: string, status: string, css: string) =>
+    button(
+      "respond-meeting",
+      label,
+      css,
+      `data-id="${meeting.id}" data-status="${status}"`,
+    );
+  const canRespond =
+    upcoming &&
+    chat.can_message &&
+    meeting.status === "pending" &&
+    meeting.proposer_id !== S.me.user.id;
+  return `<section class="panel meeting-panel"><div class="sectionline">
+    <h2>Lịch hẹn</h2>${!upcoming && chat.can_message ? button("propose-meeting", "＋ Đề xuất lịch hẹn", "btn btn-outline btn-sm") : ""}
+    </div>${
+      meeting
+        ? `<p><b>${esc(meeting.location)}</b> · <span class="chip ${meeting.status === "confirmed" ? "accepted" : "pending"}">${statuses[meeting.status]}</span></p>
+    <p class="muted">${new Date(meeting.starts_at * 1000).toLocaleString("vi-VN")} · Giờ trên thiết bị của bạn
+    ${meeting.proposer_id === S.me.user.id ? " · Bạn đề xuất" : " · Đối phương đề xuất"}</p>
+    ${meeting.note ? `<p>${esc(meeting.note)}</p>` : ""}
+    <div class="connection-actions">${canRespond ? action("Xác nhận", "confirmed", "btn btn-primary btn-sm") + action("Từ chối", "declined", "btn btn-outline btn-sm") : ""}
+    ${upcoming && !canRespond ? action("Hủy lịch", "cancelled", "btn btn-outline btn-sm") : ""}</div>`
+        : '<p class="muted">Đề xuất một giờ và địa điểm để hai bên cùng xác nhận.</p>'
+    }</section>`;
+}
+
+function simulationPanel(other: string) {
+  const simState = S.simulation;
+  const sim = simState?.simulation;
+
+  if (!sim) {
+    return `<section class="panel simulation-card chat-sim-cta" style="margin-top:20px">
+      <div style="flex:1;min-width:240px">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+          <span class="chip chip-ai">${svg(svgPaths.spark, 13)} Trải nghiệm mới</span>
+          <span class="fsmall muted">Khoảng 3 phút</span>
+        </div>
+        <h3 style="margin:0 0 6px;color:var(--brand-strong);font-size:18px;letter-spacing:-0.4px">
+          🎭 Thử sống chung trước – 3 tình huống, khoảng 3 phút
+        </h3>
+        <p class="muted fsmall" style="margin:0;line-height:1.6">
+          AI tự động phân tích độ lệch thói quen giữa bạn và ${esc(other)} để chọn 3 tình huống dễ bất đồng nhất (giờ giấc, việc nhà, chi phí...). Cả hai cùng đưa ra cách xử lý để AI hòa giải và tìm tiếng nói chung trước khi dọn vào ở ghép.
+        </p>
+      </div>
+      <div style="align-self:center">
+        ${button("start-sim", "✦ Bắt đầu ngay", "btn btn-primary", `data-id="${S.chatId}" ${S.simStarting ? "disabled" : ""}`)}
+      </div>
+    </section>`;
+  }
+
+  if (sim.status === "open") {
+    if (simState.my_answer) {
+      return `<section class="panel simulation-card" style="margin-top:20px;background:var(--surface-2);border:1.5px solid var(--border);border-radius:18px;padding:22px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:12px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:12px">
+            <div style="width:42px;height:42px;border-radius:50%;background:var(--brand-surface);color:var(--brand);display:grid;place-items:center">
+              ${svg(svgPaths.spark, 22)}
+            </div>
+            <div>
+              <h3 style="margin:0;font-size:16px;color:var(--text)">Bạn đã trả lời · Đang chờ ${esc(other)}</h3>
+              <p class="muted fsmall" style="margin:4px 0 0">
+                Câu trả lời của bạn đã được ghi nhận. Ngay khi ${esc(other)} nộp, AI sẽ đối chiếu và hòa giải tự động.
+              </p>
+            </div>
+          </div>
+          <div>
+            ${button("refresh-sim", "Làm mới ↻", "btn btn-outline btn-sm", `data-id="${S.chatId}"`)}
+          </div>
+        </div>
+        <div class="side-note" style="margin-top:12px">
+          <span class="fsmall muted">Hệ thống tự động kiểm tra mỗi 12 giây để làm mới khi ${esc(other)} nộp câu trả lời.</span>
+        </div>
+      </section>`;
+    }
+
+    const items = sim.items || [];
+    const otherNotif = simState.other_answered
+      ? `<span class="chip accepted">✓ ${esc(other)} đã nộp câu trả lời</span>`
+      : `<span class="chip pending">Đang chờ cả hai</span>`;
+
+    const questionsHtml = items
+      .map((it, idx) => {
+        const selected = S.simDraftAnswers[idx];
+        const draftNote = S.simDraftNotes[idx] ?? "";
+        return `<div class="panel" style="margin-bottom:14px;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+            <span class="chip" style="background:var(--brand-surface);color:var(--brand);font-weight:700">Tình huống ${idx + 1}</span>
+            <b style="font-size:14px;color:var(--text)">${esc(it.topic)}</b>
+          </div>
+          <p style="font-size:13.5px;line-height:1.6;margin:0 0 12px;color:var(--text)">${esc(it.situation)}</p>
+          <div style="display:grid;gap:8px;margin-bottom:12px">
+            ${it.options
+              .map(
+                (opt, optIdx) => `
+              <label style="display:flex;align-items:flex-start;gap:10px;padding:10px 14px;border:1.5px solid ${selected === optIdx ? "var(--brand)" : "var(--border)"};border-radius:10px;background:${selected === optIdx ? "var(--brand-surface)" : "var(--surface)"};cursor:pointer">
+                <input type="radio" name="sim_q_${idx}" value="${optIdx}" data-action="sim-select" data-q="${idx}" data-opt="${optIdx}" ${selected === optIdx ? "checked" : ""} style="margin-top:3px">
+                <span style="font-size:13.5px;line-height:1.5;color:${selected === optIdx ? "var(--brand-strong)" : "var(--text)"};font-weight:${selected === optIdx ? "600" : "400"}">${esc(opt)}</span>
+              </label>
+            `,
+              )
+              .join("")}
+          </div>
+          <div>
+            <input type="text" data-action="sim-note" data-q="${idx}" placeholder="Ghi chú thêm nếu muốn (không bắt buộc, tối đa 200 ký tự)..." maxlength="200" value="${esc(draftNote)}" style="width:100%;font-size:13px;padding:8px 12px;border:1px solid var(--border);border-radius:8px">
+          </div>
+        </div>`;
+      })
+      .join("");
+
+    const allAnswered =
+      items.length > 0 &&
+      items.every((_, idx) => S.simDraftAnswers[idx] !== undefined && !isNaN(S.simDraftAnswers[idx]));
+
+    return `<section class="panel simulation-card" style="margin-top:20px;border:1.5px solid var(--brand-border);border-radius:18px;padding:22px;background:var(--surface)">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <span class="chip" style="background:var(--brand);color:#fff;font-weight:700">Mô phỏng đang mở</span>
+            <span class="fsmall muted">Lần ${simState.count}/3</span>
+          </div>
+          <h3 style="margin:6px 0 2px;font-size:18px;letter-spacing:-0.4px">🎭 Thử sống chung trước với ${esc(other)}</h3>
+          <p class="muted fsmall" style="margin:0">Chọn cách bạn muốn xử lý. Câu trả lời của ${esc(other)} được ẩn cho đến khi cả hai cùng nộp.</p>
+        </div>
+        <div>${otherNotif}</div>
+      </div>
+      ${questionsHtml}
+      <div style="display:flex;justify-content:flex-end;gap:10px;align-items:center;margin-top:14px">
+        <button class="btn btn-primary" data-action="submit-sim" ${allAnswered && !S.simSubmitting ? "" : "disabled"}>
+          ${S.simSubmitting ? "Đang gửi..." : "Nộp câu trả lời →"}
+        </button>
+      </div>
+    </section>`;
+  }
+
+  const result = sim.result;
+  const items = sim.items || [];
+  const myAns = simState.my_answer || [];
+  const otherAns = simState.other_answer || [];
+  const sourceBadge =
+    sim.source === "model"
+      ? `<span class="chip chip-ai">✦ AI</span>`
+      : `<span class="chip chip-rule">Gợi ý theo quy tắc</span>`;
+
+  const agreedHtml =
+    result?.agreed && result.agreed.length > 0
+      ? result.agreed
+          .map((t) => `<div style="margin-bottom:6px"><b>✓ ${esc(t)}</b></div>`)
+          .join("")
+      : `<p class="muted fsmall" style="margin:0">Chưa có chủ đề nào hoàn toàn trùng phương án. Hãy xem gợi ý dung hòa bên dưới!</p>`;
+
+  const differencesHtml =
+    result?.differences && result.differences.length > 0
+      ? result.differences
+          .map(
+            (d) =>
+              `<div style="margin-bottom:8px"><b>⚡ ${esc(d.topic)}:</b> <span class="fsmall" style="display:block;margin-top:2px">${esc(d.summary)}</span></div>`,
+          )
+          .join("")
+      : `<p class="muted fsmall" style="margin:0">Hai bạn có quan điểm rất ăn ý trong các tình huống thử nghiệm!</p>`;
+
+  const compromisesHtml =
+    result?.compromises && result.compromises.length > 0
+      ? result.compromises
+          .map(
+            (c) =>
+              `<div style="margin-bottom:10px"><div style="font-weight:700;margin-bottom:2px">✦ ${esc(c.topic)}</div><div class="fsmall" style="line-height:1.5">${esc(c.proposal)}</div></div>`,
+          )
+          .join("")
+      : `<p class="muted fsmall" style="margin:0">Hai bạn đã thống nhất đầy đủ các tình huống.</p>`;
+
+  const sideBySideHtml = items
+    .map((it, idx) => {
+      const aMine = myAns[idx];
+      const aOther = otherAns[idx];
+      const mineText =
+        aMine && aMine.option_idx !== undefined
+          ? it.options[aMine.option_idx] ?? "Chưa rõ"
+          : "Chưa rõ";
+      const otherText =
+        aOther && aOther.option_idx !== undefined
+          ? it.options[aOther.option_idx] ?? "Chưa rõ"
+          : "Chưa rõ";
+      const isSame = aMine && aOther && aMine.option_idx === aOther.option_idx;
+
+      return `<div class="panel" style="margin-bottom:14px;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span class="chip" style="background:var(--brand-surface);color:var(--brand);font-weight:700">Tình huống ${idx + 1}</span>
+            <b style="font-size:14px;color:var(--text)">${esc(it.topic)}</b>
+          </div>
+          ${isSame ? `<span class="chip accepted">✓ Cùng lựa chọn</span>` : `<span class="chip pending">Khác biệt</span>`}
+        </div>
+        <p style="font-size:13.5px;line-height:1.6;margin:0 0 12px;color:var(--text)">${esc(it.situation)}</p>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;background:var(--surface-2);padding:12px;border-radius:10px">
+          <div>
+            <div style="font-size:11px;font-weight:700;color:var(--brand);margin-bottom:4px">BẠN CHỌN</div>
+            <div style="font-size:13px;line-height:1.4;color:var(--text);font-weight:500">${esc(mineText)}</div>
+            ${aMine?.note ? `<div class="fsmall muted" style="margin-top:4px">Ghi chú: "${esc(aMine.note)}"</div>` : ""}
+          </div>
+          <div>
+            <div style="font-size:11px;font-weight:700;color:var(--accent);margin-bottom:4px">${esc(other).toUpperCase()} CHỌN</div>
+            <div style="font-size:13px;line-height:1.4;color:var(--text);font-weight:500">${esc(otherText)}</div>
+            ${aOther?.note ? `<div class="fsmall muted" style="margin-top:4px">Ghi chú: "${esc(aOther.note)}"</div>` : ""}
+          </div>
+        </div>
+      </div>`;
+    })
+    .join("");
+
+  return `<section class="panel simulation-card" style="margin-top:20px;border:1.5px solid var(--brand-border);border-radius:18px;padding:22px;background:var(--surface)">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap">
+      <div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="chip accepted">Mô phỏng hoàn tất</span>
+          ${sourceBadge}
+          <span class="fsmall muted">Lần ${simState.count}/3</span>
+        </div>
+        <h3 style="margin:6px 0 2px;font-size:18px;letter-spacing:-0.4px">🎭 Kết quả thử sống chung · Hòa giải AI</h3>
+        <p class="muted fsmall" style="margin:0">Đối chiếu quan điểm và đề xuất dung hòa cụ thể cho bạn và ${esc(other)}.</p>
+      </div>
+      <div>
+        ${simState.can_redo ? button("redo-sim", `Làm lại mô phỏng (${simState.count}/3)`, "btn btn-outline btn-sm", `data-id="${S.chatId}" ${S.simStarting ? "disabled" : ""}`) : ""}
+      </div>
+    </div>
+
+    <!-- Ba khối: Đồng ý (xanh) - Khác biệt (vàng) - Gợi ý dung hòa (✦ AI) -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-bottom:18px">
+      <!-- Khối 1: Hai bạn đã đồng ý -->
+      <div class="sim-block-agree">
+        <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:14px;margin-bottom:8px">
+          <span>✓</span><span>Hai bạn đã đồng ý</span>
+        </div>
+        ${agreedHtml}
+      </div>
+
+      <!-- Khối 2: Khác biệt cần bàn -->
+      <div class="sim-block-discuss">
+        <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:14px;margin-bottom:8px">
+          <span>⚡</span><span>Khác biệt cần bàn</span>
+        </div>
+        ${differencesHtml}
+      </div>
+
+      <!-- Khối 3: Gợi ý dung hòa (✦ AI) -->
+      <div class="sim-block-ai">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px">
+          <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:14px">
+            <span>✦</span><span>Gợi ý dung hòa</span>
+          </div>
+          ${sourceBadge}
+        </div>
+        ${compromisesHtml}
+      </div>
+    </div>
+
+    <div class="sectionline" style="margin:16px 0 10px"><h2 style="font-size:15px">Lựa chọn từng tình huống</h2></div>
+    ${sideBySideHtml}
+
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;flex-wrap:wrap;border-top:1px solid var(--border);padding-top:14px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <button class="btn btn-primary" data-action="generate-agreement" data-id="${S.chatId}" ${S.agreementGenerating ? "disabled" : ""}>
+          ${S.agreementGenerating ? "Đang soạn thảo..." : S.agreement?.doc ? "📜 Cập nhật thỏa thuận từ kết quả này" : "📜 Tạo thỏa thuận từ kết quả này"}
+        </button>
+        <button type="button" class="btn btn-outline" data-action="send-sim-to-chat" data-id="${S.chatId}">
+          💬 Gửi tóm tắt vào Chat
+        </button>
+      </div>
+      <span class="fsmall muted">Đồng thuận ${result?.agreed?.length ?? 0}/${items.length} · Cần bàn ${result?.differences?.length ?? 0}/${items.length}${!simState.can_redo && simState.count >= 3 ? " · Đã hết 3 lượt mô phỏng" : ""}</span>
+    </div>
+  </section>`;
+}
+
+function printAgreement(agreement: AgreementState, meName: string) {
+  const existing = document.getElementById("agreement-print-view");
+  if (existing) existing.remove();
+
+  const printDiv = document.createElement("div");
+  printDiv.id = "agreement-print-view";
+
+  const clausesHtml = agreement.clauses
+    .map(
+      (c: AgreementClause, i: number) => `
+    <div style="margin-bottom:14px;page-break-inside:avoid">
+      <div style="font-weight:bold;font-size:14px;margin-bottom:4px">${i + 1}. [${esc(c.topic)}] ${esc(c.clause)}</div>
+      <div style="font-size:13px;color:#333;line-height:1.6;padding-left:16px">${esc(c.detail)}</div>
+    </div>
+  `,
+    )
+    .join("");
+
+  const today = new Date().toLocaleDateString("vi-VN");
+  const aSig = agreement.my_signature ? "✓ Đã ký điện tử" : "Chưa ký";
+  const bSig = agreement.other_signature ? "✓ Đã ký điện tử" : "Chưa ký";
+
+  printDiv.innerHTML = `
+    <style>
+      @media screen {
+        #agreement-print-view { display: none; }
+      }
+      @media print {
+        body > *:not(#agreement-print-view) { display: none !important; }
+        #agreement-print-view {
+          display: block !important;
+          position: absolute;
+          left: 0;
+          top: 0;
+          width: 100%;
+          padding: 20mm 15mm;
+          font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+          color: #111;
+          background: #fff;
+        }
+      }
+    </style>
+    <div style="text-align:center;margin-bottom:24px">
+      <div style="font-weight:bold;font-size:14px;letter-spacing:1px">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
+      <div style="font-size:13px;font-weight:600;margin-top:2px">Độc lập – Tự do – Hạnh phúc</div>
+      <div style="margin:4px auto 14px;width:120px;border-bottom:1px solid #333"></div>
+      <h2 style="margin:0 0 6px;font-size:18px;text-transform:uppercase">THỎA THUẬN SINH HOẠT CHUNG</h2>
+      <div style="font-size:12px;color:#555">Phiên bản ${agreement.version} · Lập ngày ${today}</div>
+    </div>
+
+    <div style="margin-bottom:20px;font-size:13px;line-height:1.6">
+      <p style="margin:0 0 6px">Hôm nay, ngày ${today}, tại Hà Nội, chúng tôi gồm có:</p>
+      <div style="padding-left:12px">
+        <div><b>Bên A:</b> ${esc(meName)}</div>
+        <div><b>Bên B:</b> ${esc(agreement.other_name)}</div>
+      </div>
+      <p style="margin:8px 0 0">Hai bên cùng tự nguyện thống nhất các điều khoản sinh hoạt chung dưới đây:</p>
+    </div>
+
+    <div style="margin-bottom:30px">
+      ${clausesHtml}
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-top:40px;page-break-inside:avoid;text-align:center">
+      <div>
+        <div style="font-weight:bold;margin-bottom:50px">ĐẠI DIỆN BÊN A</div>
+        <div style="font-size:13px;color:#333">${esc(meName)}</div>
+        <div style="font-size:12px;color:#059669;font-weight:bold;margin-top:4px">${aSig}</div>
+      </div>
+      <div>
+        <div style="font-weight:bold;margin-bottom:50px">ĐẠI DIỆN BÊN B</div>
+        <div style="font-size:13px;color:#333">${esc(agreement.other_name)}</div>
+        <div style="font-size:12px;color:#059669;font-weight:bold;margin-top:4px">${bSig}</div>
+      </div>
+    </div>
+
+    <div style="margin-top:40px;border-top:1px dashed #cbd5e1;padding-top:12px;text-align:center;font-size:12px;color:#64748b;font-style:italic">
+      Thỏa thuận sinh hoạt tự nguyện, không thay thế hợp đồng thuê nhà.
+    </div>
+  `;
+
+  document.body.appendChild(printDiv);
+  window.print();
+}
+
+function agreementPanel(other: string) {
+  const ag = S.agreement;
+
+  if (!ag || !ag.doc) {
+    return `<section class="panel agreement-card" style="margin-top:16px;border:1.5px solid #cbd5e1;border-radius:18px;padding:20px;background:#ffffff">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div>
+          <div class="eyebrow" style="color:#4f46e5;font-weight:700">CAM KẾT RÕ RÀNG · AN TÂM Ở GHÉP</div>
+          <h3 style="margin:4px 0 2px;font-size:18px;letter-spacing:-0.3px">📜 Thỏa thuận sống chung</h3>
+          <p class="muted fsmall" style="margin:0">Soạn thảo các quy ước sinh hoạt cụ thể (chia tiền điện nước, hạn đóng tiền, dọn dẹp, giờ yên tĩnh, khách qua đêm).</p>
+        </div>
+        <div>
+          <button class="btn btn-primary btn-sm" data-action="generate-agreement" data-id="${S.chatId}" ${S.agreementGenerating ? "disabled" : ""}>
+            ${S.agreementGenerating ? "Đang soạn thảo..." : "📜 Soạn thỏa thuận sống chung"}
+          </button>
+        </div>
+      </div>
+    </section>`;
+  }
+
+  const doc = ag.doc;
+  const clauses = ag.clauses || [];
+
+  const clausesHtml = clauses
+    .map((c: AgreementClause, idx: number) => {
+      const isEditing = S.agreementEditingIdx === idx;
+      if (isEditing) {
+        return `<div class="panel" style="margin-bottom:12px;background:#f8fafc;border:1.5px solid #6366f1;border-radius:14px;padding:16px">
+          <div style="font-weight:700;color:#4338ca;margin-bottom:10px;font-size:14px">Chỉnh sửa điều khoản #${idx + 1}</div>
+          <div style="margin-bottom:8px">
+            <label class="fsmall muted" style="display:block;margin-bottom:3px">Chủ đề:</label>
+            <input type="text" id="edit-clause-topic" value="${esc(c.topic)}" maxlength="50" style="width:100%;font-size:13px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px">
+          </div>
+          <div style="margin-bottom:8px">
+            <label class="fsmall muted" style="display:block;margin-bottom:3px">Tiêu đề điều khoản (≤ 160 ký tự):</label>
+            <input type="text" id="edit-clause-clause" value="${esc(c.clause)}" maxlength="160" style="width:100%;font-size:13px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px">
+          </div>
+          <div style="margin-bottom:12px">
+            <label class="fsmall muted" style="display:block;margin-bottom:3px">Chi tiết cụ thể & đo lường được (≤ 200 ký tự):</label>
+            <textarea id="edit-clause-detail" maxlength="200" rows="3" style="width:100%;font-size:13px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px">${esc(c.detail)}</textarea>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-primary btn-sm" data-action="save-clause" data-idx="${idx}">Lưu thay đổi</button>
+            <button class="btn btn-outline btn-sm" data-action="cancel-edit-clause">Hủy</button>
+          </div>
+        </div>`;
+      }
+
+      let sourceBadge = `<span class="chip chip-rule">Mẫu</span>`;
+      if (c.source === "model") {
+        sourceBadge = `<span class="chip chip-ai">✦ AI</span>`;
+      } else if (c.source === "user") {
+        sourceBadge = `<span class="chip tag-warning">Bạn sửa</span>`;
+      }
+
+      return `<div class="panel" style="margin-bottom:12px;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span class="chip" style="font-weight:700">${esc(c.topic)}</span>
+            ${sourceBadge}
+          </div>
+          <div style="display:flex;gap:6px">
+            <button class="btn btn-outline btn-sm" data-action="edit-clause" data-idx="${idx}">Sửa</button>
+            <button class="btn btn-outline btn-sm" data-action="delete-clause" data-idx="${idx}" style="color:var(--danger)">Xóa</button>
+          </div>
+        </div>
+        <div style="font-weight:700;font-size:15px;color:var(--text);margin-bottom:4px">${idx + 1}. ${esc(c.clause)}</div>
+        <div class="fsmall muted" style="line-height:1.6">${esc(c.detail)}</div>
+      </div>`;
+    })
+    .join("");
+
+  const addFormHtml = S.agreementAdding
+    ? `<div class="panel" style="margin-bottom:14px;background:var(--surface-2);border:1.5px dashed var(--brand);border-radius:14px;padding:16px">
+        <div style="font-weight:700;color:var(--brand-strong);margin-bottom:10px;font-size:14px">Thêm điều khoản mới</div>
+        <div style="margin-bottom:8px">
+          <label class="fsmall muted" style="display:block;margin-bottom:3px">Chủ đề:</label>
+          <input type="text" id="add-clause-topic" placeholder="Ví dụ: Giờ tiếp khách, Thú cưng..." maxlength="50" style="width:100%;font-size:13px;padding:6px 10px;border:1px solid var(--border);border-radius:6px">
+        </div>
+        <div style="margin-bottom:8px">
+          <label class="fsmall muted" style="display:block;margin-bottom:3px">Tiêu đề điều khoản (≤ 160 ký tự):</label>
+          <input type="text" id="add-clause-clause" placeholder="Tóm tắt ngắn gọn quy ước..." maxlength="160" style="width:100%;font-size:13px;padding:6px 10px;border:1px solid var(--border);border-radius:6px">
+        </div>
+        <div style="margin-bottom:12px">
+          <label class="fsmall muted" style="display:block;margin-bottom:3px">Chi tiết cụ thể & đo lường được (≤ 200 ký tự):</label>
+          <textarea id="add-clause-detail" placeholder="Mô tả cụ thể giờ giấc, tần suất, chi phí..." maxlength="200" rows="3" style="width:100%;font-size:13px;padding:6px 10px;border:1px solid var(--border);border-radius:6px"></textarea>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-primary btn-sm" data-action="save-new-clause">Thêm điều khoản</button>
+          <button class="btn btn-outline btn-sm" data-action="cancel-add-clause">Hủy</button>
+        </div>
+      </div>`
+    : "";
+
+  return `<section class="panel agreement-card agreement-document" style="margin-top:20px">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap">
+      <div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="chip" style="background:var(--brand-surface);color:var(--brand);font-weight:700">Phiên bản ${doc.version}</span>
+          ${ag.is_effective ? `<span class="chip accepted" style="font-weight:700">✓ Đã có hiệu lực – Phiên bản ${doc.version}</span>` : ""}
+        </div>
+        <h3 style="margin:6px 0 2px;font-size:18px;letter-spacing:-0.3px">📜 Thỏa thuận sống chung</h3>
+        <p class="muted fsmall" style="margin:0">
+          Chữ ký: <b>Bạn:</b> ${ag.my_signature ? "✓ Đã ký" : "Chưa ký"} · <b>${esc(ag.other_name)}:</b> ${ag.other_signature ? "✓ Đã ký" : "Chưa ký"}
+        </p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        ${!ag.my_signature ? `<button class="btn btn-primary btn-sm" data-action="sign-agreement" data-version="${doc.version}" ${S.agreementSigning ? "disabled" : ""}>${S.agreementSigning ? "Đang ký..." : "✍️ Ký thỏa thuận"}</button>` : ""}
+        <button class="btn btn-outline btn-sm" data-action="print-agreement">🖨️ In / Lưu PDF</button>
+        ${!S.agreementAdding ? `<button class="btn btn-outline btn-sm" data-action="add-clause-form">＋ Thêm điều khoản</button>` : ""}
+        <button class="btn btn-ghost btn-sm" data-action="generate-agreement" data-id="${S.chatId}" title="Soạn thảo lại từ đầu">🔄 Soạn lại</button>
+      </div>
+    </div>
+
+    ${clausesHtml}
+    ${addFormHtml}
+
+    <div class="fsmall muted" style="margin-top:12px;line-height:1.5;display:flex;align-items:flex-start;gap:7px">
+      ${svg(svgPaths.info, 15)} <i>Lưu ý: Khi chỉnh sửa hoặc thêm bớt điều khoản, phiên bản thỏa thuận sẽ tăng lên và cả hai bạn sẽ cần ký lại.</i>
+    </div>
+    <div class="side-note" style="margin-top:12px;font-style:italic">
+      Thỏa thuận sinh hoạt tự nguyện, không thay thế hợp đồng thuê nhà.
+    </div>
+  </section>`;
+}
+
+function chatReadinessStrip(chat: ApiResponses["/messages"]) {
+  const ls = chat.lifestyle;
+  const discussTopics = ls?.discuss?.length
+    ? scenarios.filter(({ id }) => ls.discuss.includes(id)).map((s) => s.topic)
+    : [];
+  const simState = S.simulation;
+  const sim = simState?.simulation;
+  const simStatus = !sim
+    ? `<span class="chip">Chưa thực hiện (~3 phút)</span><button type="button" class="btn btn-outline btn-sm" data-action="scroll-to-sim">Bắt đầu ↓</button>`
+    : sim.status === "open"
+      ? `<span class="chip pending">${simState?.my_answer ? "Đang chờ phản hồi" : "Chờ bạn trả lời"}</span><button type="button" class="btn btn-outline btn-sm" data-action="scroll-to-sim">Mở ngay ↓</button>`
+      : `<span class="chip accepted">✓ Đã xong (${sim.result?.agreed?.length ?? 0}/${sim.items?.length || 3} đồng thuận)</span><button type="button" class="btn btn-outline btn-sm" data-action="scroll-to-sim">Xem kết quả ↓</button>`;
+  const lifestyleStatus = ls?.compared
+    ? `<span>✓ Hợp <b>${ls.aligned}/${ls.compared}</b>${discussTopics.length ? ` · Cần bàn: <b>${esc(discussTopics.slice(0, 3).join(", "))}</b>` : " · Khớp tốt"}</span>`
+    : `<span class="muted">Chưa có câu chung</span><a href="/profile" data-page="profile" style="font-weight:600;color:var(--brand)">Cập nhật →</a>`;
+  return `<div class="chat-readiness-strip">
+    <div class="chat-readiness-item"><strong>Tình huống ở chung:</strong>${lifestyleStatus}</div>
+    <div class="chat-readiness-item"><strong>Thử sống chung trước:</strong>${simStatus}</div>
+  </div>`;
+}
+
+function chatPage() {
+  const chat = S.chat;
+  const inv = S.invites?.invites.find((x) => x.id === S.chatId);
+  const other = inv
+    ? inv.from_id === S.me.user.id
+      ? inv.to_name
+      : inv.from_name
+    : "Người cùng phòng";
+  const header = hdr(
+    "TRÒ CHUYỆN",
+    "Trao đổi trước khi ở chung",
+    "Hai bên cần chủ động xác minh và trao đổi rõ ràng trước khi đặt cọc.",
+    button("go-inbox", "← Quay lại lời mời", "btn btn-outline"),
+  );
+  if (!chat) return header + dataEmpty(svg(svgPaths.loader, 24), "Đang tải", "Vui lòng chờ.");
+  const peerId =
+    inv && (inv.from_id === S.me.user.id ? inv.to_id : inv.from_id);
+  const messages = chat.messages
+    .map((m) => {
+      const time = new Date(m.created * 1000).toLocaleTimeString("vi-VN", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      const isMine = m.sender_id === S.me.user.id;
+      const reasons = m.risk?.reasons?.join(", ") || "";
+      const warningCard = (!isMine && m.risk && (m.risk.level === "medium" || m.risk.level === "high"))
+        ? `<div class="chat-safety-card" style="margin:10px 0 14px">
+            <div style="display:flex;align-items:center;gap:10px">
+              <span style="color:var(--warning)">${svg(svgPaths.alert, 20)}</span>
+              <div><strong>Lưu ý an toàn:</strong> ${esc(reasons)}. Đừng chuyển tiền trước khi xem phòng và gặp trực tiếp.</div>
+            </div>
+            ${peerId ? button("report-user", "Báo cáo", "btn btn-outline btn-sm", `data-id="${peerId}"`) : ""}
+          </div>`
+        : "";
+      return `<div class="chat-bubble ${isMine ? "mine" : ""}">${esc(m.body)}<small>${time}</small></div>${warningCard}`;
+    })
+    .join("");
+  const draft = S.chatDrafts.get(S.chatId) ?? "";
+  const sending = S.sendingChats.has(S.chatId);
+  const form = chat.can_message
+    ? `<form id="chat-form" class="chat-form"><input name="body" aria-label="Tin nhắn" required maxlength="1500" autocomplete="off" placeholder="Viết tin nhắn..." value="${esc(draft)}" ${sending ? "readonly" : ""}><button type="submit" class="btn btn-primary" ${sending ? "disabled" : ""}>Gửi →</button></form>`
+    : `<p class="alert">Hiện không thể gửi tin nhắn trong cuộc trò chuyện này.</p>`;
+  const newHouse = chat.can_message
+    ? `<div style="margin-top:16px">${button("new-house", `${svg(svgPaths.home, 16)} Đã thống nhất ở chung · Tạo Góc sống chung`, "btn btn-outline", `data-id="${S.chatId}"`)}</div>`
+    : "";
+  return `${header}<div class="chat-shell" style="margin-top:20px">
+    <div class="chat-heading">${avatar(other, "purple")}<div><b>${esc(other)}</b><div class="fsmall muted">Đã đồng ý kết nối</div></div>
+    ${
+      peerId
+        ? `<div class="connection-actions chat-safety">
+      ${button("report-user", "Báo cáo", "btn btn-outline btn-sm", `data-id="${peerId}"`)}
+      ${chat.can_message ? button("block-user", "Chặn", "btn btn-outline btn-sm", `data-id="${peerId}"`) : ""}
+    </div>`
+        : ""
+    }</div>
+    ${chat.can_message ? chatReadinessStrip(chat) : ""}
+    <div class="chat-area" id="chat-area">${messages || `<div class="empty" style="border:0;background:transparent">Hãy gửi lời chào và trao đổi về ngân sách, giờ giấc, vệ sinh, cọc và hợp đồng.</div>`}</div>
+    ${
+      chat.can_message && !messages
+        ? `<div class="connection-actions chat-starters"><span class="muted fsmall">Gợi ý mở lời</span>${conversationStarters
+            .map((item, index) =>
+              button(
+                "chat-starter",
+                item.label,
+                "btn btn-outline btn-sm",
+                `data-id="${index}"`,
+              ),
+            )
+            .join("")}</div>`
+        : ""
+    }
+    ${chat.can_message && S.chatId && !messages ? `<div class="chat-assistance">${button("open-ai", "✦ Soạn lời mở đầu", "btn btn-outline btn-sm", `data-status="starter" data-id="${S.chatId}"`)}</div>` : ""}
+    ${chat.can_message ? button("assistant-compose-message", "✦ Soạn tin với trợ lý", "btn btn-outline btn-sm", `data-id="${esc(S.chatId)}"`) : ""}
+    ${form}</div>
+    ${chat.can_message && S.chatId ? `<section class="panel viewing-prep"><div><h3>Chuẩn bị đi xem phòng</h3>
+    <p class="muted fsmall">Lấy danh sách câu hỏi về chi phí, đặt cọc và thói quen để trao đổi khi gặp.</p></div>
+    ${button("open-ai", S.viewingQuestions.has(S.chatId) ? "Xem lại câu hỏi" : "✦ Gợi ý câu hỏi", "btn btn-outline btn-sm", `data-status="questions" data-id="${S.chatId}"`)}</section>` : ""}
+    ${chat.can_message && S.chatId ? `<div id="simulation-panel">${simulationPanel(other)}</div>` : ""}${chat.can_message && S.chatId ? agreementPanel(other) : ""}${meetingPanel(chat)}${newHouse}`;
+}
+function housePage() {
+  let hs = S.houses || [];
+  return `${hdr("SAU KHI GHÉP THÀNH CÔNG", "Góc sống chung", "Quản lý hóa đơn và thỏa thuận khi hai bạn đã kết nối thành công.")}<div class="sectionline"><h2>Không gian của bạn</h2></div>${hs.length ? `<div class="card-grid">${hs.map((h) => `<div class="panel"><div style="margin-bottom:12px;color:var(--brand)">${svg(svgPaths.home, 32)}</div><h3>${esc(h.name)}</h3><p class="muted fsmall">${esc(h.from_name)} và ${esc(h.to_name)}</p><p class="muted fsmall">Tạo ngày ${date(h.created)}</p>${button("view-house", "Mở Góc sống chung →", "btn btn-primary", `data-id="${h.id}"`)}</div>`).join("")}</div>` : dataEmpty(svg(svgPaths.home, 36), "Chưa có Góc sống chung", "Khi hai bên chấp nhận lời mời và thống nhất ở chung, bạn có thể tạo không gian chung để quản lý các chi phí.", button("go-inbox", "Đi tới kết nối"))}<div class="sectionline"><h2>Quy trình sử dụng</h2></div><div class="panel"><div class="result-line"><span>01 · Gửi lời mời và được chấp nhận</span><span class="chip">Bắt buộc</span></div><div class="result-line"><span>02 · Trao đổi và thống nhất ở chung</span><span class="chip">Hai bên tự quyết định</span></div><div class="result-line"><span>03 · Tạo Góc sống chung, thêm hóa đơn và thỏa thuận</span><span class="chip">Miễn phí</span></div></div>`;
+}
+function fmtDate(iso: string | null | undefined, full = false): string {
+  if (!iso) return "";
+  const parts = iso.split("-");
+  if (parts.length !== 3) return iso;
+  const [y, m, d] = parts;
+  return full ? `${d}/${m}/${y}` : `${d}/${m}`;
+}
+
+function houseDetailPage() {
+  let o = S.house;
+  if (!o) return dataEmpty(svg(svgPaths.loader, 24), "Đang tải", "Vui lòng chờ.");
+  let h = o.house,
+    other = o.other_id === h.from_id ? h.from_name : h.to_name,
+    m = o.move_in;
+  const moveInCard = `<div class="panel" style="margin-top:20px;margin-bottom:20px"><div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px"><div><div class="eyebrow" style="margin-bottom:4px">XÁC NHẬN CHUYỂN VÀO</div><h3 style="margin:0;font-size:16px">Hai bạn đã chuyển vào chưa?</h3></div><span class="chip ${m?.confirmed ? "accepted" : "pending"}">${m?.confirmed ? "Đã chuyển vào" : "Chưa hoàn tất"}</span></div>${m?.confirmed ? `<div style="margin-top:12px;font-size:14px;color:#138565;font-weight:600">Đã chuyển vào ngày ${fmtDate(m.date, true)} · Check-in ngày 7: ${fmtDate(m.checkin7)} · Check-in ngày 30: ${fmtDate(m.checkin30)}</div><div style="display:flex;gap:12px;margin-top:10px;flex-wrap:wrap;font-size:13px" class="muted"><span>Bạn: đã xác nhận ${fmtDate(m.mine)}</span><span>${esc(other)}: đã xác nhận ${fmtDate(m.other)}</span></div><div style="margin-top:14px">${button("cancel-move-in", "Hủy xác nhận", "btn btn-outline btn-sm")}</div>` : `<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap"><span class="chip ${m?.mine ? "accepted" : "pending"}">Bạn: ${m?.mine ? "đã xác nhận " + fmtDate(m.mine) : "chưa xác nhận"}</span><span class="chip ${m?.other ? "accepted" : "pending"}">${esc(other)}: ${m?.other ? "đã xác nhận " + fmtDate(m.other) : "chưa xác nhận"}</span></div><form id="move-in-form" style="margin-top:14px;display:flex;align-items:flex-end;flex-wrap:wrap;gap:10px"><label class="field" style="margin:0;flex:1;min-width:180px"><span style="font-size:12px;color:var(--muted)">Ngày bạn chuyển vào</span><input type="date" name="move_in_date" value="${m?.mine || ""}" required style="padding:6px 10px;font-size:13px"></label><div style="display:flex;gap:8px;align-items:flex-end"><button class="btn btn-primary btn-sm" type="submit">${m?.mine ? "Cập nhật ngày" : "Xác nhận đã chuyển vào"}</button>${m?.mine ? button("cancel-move-in", "Hủy", "btn btn-outline btn-sm") : ""}</div></form>`}</div>`;
+  return `${hdr("GÓC SỐNG CHUNG", esc(h.name), `Bạn và ${esc(other)} · Bắt đầu ${date(h.created)}`, button("go-house", "← Danh sách nhà", "btn btn-outline"))}<div class="kpi-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="stat-card"><div class="stat-ico">${svg(svgPaths.wallet, 20)}</div><div><strong>${fmt(o.total)}</strong><small>Tổng chi phí (đ)</small></div></div><div class="stat-card"><div class="stat-ico">${svg(svgPaths.scale, 20)}</div><div><strong>${fmt(Math.round(o.total / 2))}</strong><small>Phần mỗi người (đ)</small></div></div><div class="stat-card"><div class="stat-ico">${svg(svgPaths.swap, 20)}</div><div><strong style="font-size:19px;color:${o.balance >= 0 ? "#138565" : "#ac6555"}">${fmt(Math.abs(o.balance))}</strong><small>${o.balance >= 0 ? "Người kia cần hoàn bạn" : "Bạn cần hoàn người kia"} (đ)</small></div></div></div>${moveInCard}<div class="sectionline"><h2>Hóa đơn chung</h2>${button("add-expense", `${svg(svgPaths.plus, 14)} Thêm hóa đơn`, "btn btn-primary")}</div><div class="panel">${o.expenses.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Khoản chi</th><th>Người đã thanh toán</th><th>Ngày</th><th>Số tiền</th><th></th></tr></thead><tbody>${o.expenses.map((e) => `<tr><td>${esc(e.title)}</td><td>${e.payer_id === S.me.user.id ? "Bạn" : esc(other)}</td><td>${date(e.created)}</td><td>${money(e.amount)}</td><td>${e.author_id === S.me.user.id ? button("delete-expense", "Xóa", "btn btn-outline btn-sm", `data-id="${e.id}"`) : ""}</td></tr>`).join("")}</tbody></table></div>` : dataEmpty(svg(svgPaths.wallet, 24), "Chưa có hóa đơn", "Tạo khoản chi đầu tiên để chia đều tiền thuê, điện nước và internet.", button("add-expense", `${svg(svgPaths.plus, 14)} Thêm hóa đơn`))}</div><div class="sectionline"><h2>Thỏa thuận sinh hoạt</h2>${button("add-agreement", `${svg(svgPaths.plus, 14)} Thêm thỏa thuận`, "btn btn-outline")}</div><div class="panel">${o.agreements.length ? o.agreements.map((a) => `<div class="list-row"><div><b>✓ ${esc(a.title)}</b><div class="fsmall muted">Đề xuất ngày ${date(a.created)}</div></div></div>`).join("") : dataEmpty(svg(svgPaths.checkCircle, 24), "Chưa có thỏa thuận", "Ví dụ: Thanh toán trước ngày 05, yên tĩnh sau 23h hoặc phân công vệ sinh.", button("add-agreement", "Thêm thỏa thuận"))}</div><div style="margin-top:17px">${agreementPanel(other)}</div><div style="margin-top:17px">${button("archive-house", "Kết thúc ở ghép / Đóng không gian này", "btn btn-danger btn-sm")}</div>`;
+}
+function referralPage() {
+  let r = S.referrals;
+  return `${hdr("CHƯƠNG TRÌNH GIỚI THIỆU", "Bạn bè cùng tìm, lợi ích cùng chia", "Mời bạn bè tìm người ở ghép. Bạn có thể giữ hoặc tặng Room Credit nhận được.")}<div class="form-layout" style="margin-top:22px"><div class="panel"><div class="eyebrow">MÃ GIỚI THIỆU CỦA BẠN</div><h2>Chia sẻ với bạn bè</h2><p class="muted fsmall">Người được giới thiệu nhập mã khi đăng ký. Quản trị viên sẽ xét duyệt thưởng sau khi người mới hoàn tất hồ sơ hợp lệ.</p><div class="codebox">${esc(r?.code || "...")}</div><div style="display:flex;gap:8px;margin-top:13px">${button("copy-ref", `${svg(svgPaths.copy, 14)} Sao chép mã`, "btn btn-primary btn-sm")}${button("copy-link", `${svg(svgPaths.share, 14)} Sao chép đường dẫn`, "btn btn-outline btn-sm")}</div><div class="sectionline"><h2>Số dư Room Credit</h2></div><div class="amount plus" style="font-size:38px">${money(r?.credits || 0)}</div><p class="fsmall muted">Mỗi Room Credit giảm 1 đồng phí nâng cấp. Room Credit không quy đổi thành tiền mặt.</p>${button("gift-credit", `${svg(svgPaths.referral, 15)} Tặng credit cho bạn`, "btn btn-outline")}</div><div class="panel"><div class="eyebrow">LỜI GIỚI THIỆU</div><h2>Trạng thái duyệt thưởng</h2>${r?.rewards?.length ? r.rewards.map((x) => `<div class="list-row"><span><b>${esc(x.referred_name)}</b><div class="fsmall muted">${date(x.created)}</div></span><span class="chip ${x.status === "approved" ? "accepted" : x.status === "rejected" ? "declined" : "pending"}">${x.status === "approved" ? "Đã cộng" : x.status === "rejected" ? "Không đạt" : "Chờ duyệt"}</span></div>`).join("") : dataEmpty(svg(svgPaths.referral, 24), "Chưa có giới thiệu", "Hãy chia sẻ mã cho bạn bè có nhu cầu tìm người ở ghép.")}</div></div><div class="sectionline"><h2>Lịch sử Room Credit</h2></div><div class="panel">${r?.ledger?.length ? r.ledger.map((x) => `<div class="list-row"><div><b>${esc(x.reason)}</b><div class="fsmall muted">${date(x.created)}</div></div><div class="amount ${x.amount >= 0 ? "plus" : "minus"}">${x.amount > 0 ? "+" : ""}${money(x.amount)}</div></div>`).join("") : dataEmpty(svg(svgPaths.wallet, 24), "Chưa có giao dịch", "Các khoản thưởng và chuyển tặng được ghi nhận tại đây.")}</div>`;
+}
+interface PlanSpec {
+  id: Plan;
+  name: string;
+  price: number;
+  chip: string;
+  featured?: boolean;
+  priceUnit: string;
+  validity: string;
+  inviteWindowLabel: string;
+  perks: readonly string[];
+}
+
+const PLAN_SPECS: readonly PlanSpec[] = [
+  {
+    id: "basic",
+    name: "Basic",
+    price: 0,
+    chip: "Khởi đầu miễn phí",
+    priceUnit: "Miễn phí",
+    validity: "Trong khi nhu cầu còn hiệu lực",
+    inviteWindowLabel: "tối đa 05 lời mời/7 ngày",
+    perks: [
+      "Tạo 01 hồ sơ, 01 nhu cầu",
+      "Xem giải thích matching",
+      "Tối đa 05 lời mời chủ động/7 ngày",
+      "Dùng checklist cơ bản",
+    ],
+  },
+  {
+    id: "advance",
+    name: "Advance",
+    price: 79000,
+    chip: "Được đề xuất",
+    featured: true,
+    priceUnit: "/ 30 ngày",
+    validity: "30 ngày/lần mua",
+    inviteWindowLabel: "tối đa 20 lời mời/30 ngày",
+    perks: [
+      "Tối đa 20 lời mời chủ động",
+      "Bộ lọc nâng cao",
+      "Theo dõi kết nối",
+      "Xuất 01 thỏa thuận PDF",
+    ],
+  },
+  {
+    id: "premium",
+    name: "Premium",
+    price: 149000,
+    chip: "Trọn bộ công cụ",
+    priceUnit: "/ 45 ngày",
+    validity: "45 ngày/lần mua",
+    inviteWindowLabel: "tối đa 40 lời mời/45 ngày",
+    perks: [
+      "Tối đa 40 lời mời",
+      "Mô phỏng 8 tình huống",
+      "So sánh 03 ứng viên",
+      "Xuất thỏa thuận/nhắc kiểm tra ngày 7/30",
+    ],
+  },
+  {
+    id: "landlord",
+    name: "Chủ nhà",
+    price: 249000,
+    chip: "Dành cho chủ trọ",
+    priceUnit: "/ 30 ngày",
+    validity: "30 ngày/lần mua",
+    inviteWindowLabel: "tối đa 05 lời mời/7 ngày",
+    perks: [
+      "Tối đa 05 tin chỗ trống",
+      "Bảng quản lý trạng thái",
+      "Nhắc xác nhận 72h",
+      "Thống kê liên hệ và yêu cầu",
+    ],
+  },
+];
+
+function planById(id: string): PlanSpec {
+  return PLAN_SPECS.find((p) => p.id === id) || PLAN_SPECS[0];
+}
+
+function planLabel(id: string): string {
+  return PLAN_SPECS.find((p) => p.id === id)?.name || id.toUpperCase();
+}
+
+function planPrice(id: string): number {
+  return PLAN_SPECS.find((p) => p.id === id)?.price ?? 0;
+}
+
+function isPaidPlanId(id: string): id is Exclude<Plan, "basic"> {
+  return id === "advance" || id === "premium" || id === "landlord";
+}
+
+function plansPage() {
+  let r = S.plans || { requests: [] },
+    l = S.me.limits;
+  return `${hdr("GÓI DỊCH VỤ", "Chọn đúng nhu cầu, không trả phí dài hạn", "Sau khi tìm được người phù hợp, Góc sống chung vẫn sử dụng miễn phí.")}<div class="plan-tiles" style="margin-top:24px">${PLAN_SPECS.map((p) => `<article class="plan-tile ${p.featured ? "featured" : ""}"><span class="chip">${esc(p.chip)}</span><h3>${esc(p.name)}</h3><div class="price">${money(p.price)} <small>${esc(p.priceUnit)}</small></div><div class="plan-validity"><span>Hạn hiệu lực:</span> <b>${esc(p.validity)}</b></div><ul>${p.perks.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>${l.plan === p.id ? `<button class="btn btn-light full" disabled>Gói hiện tại ✓</button>` : p.id === "basic" ? `<button class="btn btn-outline full" disabled>Luôn có sẵn</button>` : button("request-plan", "Gửi yêu cầu nâng cấp →", "btn btn-primary full", `data-id="${p.id}"`)}</article>`).join("")}</div><div class="side-note" style="margin-top:18px">Quản trị viên sẽ xem xét yêu cầu nâng cấp. Bạn có thể theo dõi kết quả ngay tại đây.</div><div class="sectionline"><h2>Yêu cầu nâng cấp của bạn</h2></div><div class="panel">${r.requests?.length ? r.requests.map((x) => `<div class="list-row"><span><b>Gói ${esc(planLabel(x.plan))}</b><div class="fsmall muted">${date(x.created)}${x.note ? " · " + esc(x.note) : ""}</div></span><span class="chip ${x.status === "approved" ? "accepted" : x.status === "rejected" ? "declined" : "pending"}">${x.status === "approved" ? "Đã duyệt" : x.status === "rejected" ? "Từ chối" : "Đang xử lý"}</span></div>`).join("") : dataEmpty(svg(svgPaths.plans, 24), "Chưa có yêu cầu", "Bạn có thể sử dụng miễn phí với gói Basic trước.")}</div>`;
+}
+function supportPage() {
+  const t = S.support?.tickets || [];
+  return `${hdr("TRUNG TÂM HỖ TRỢ", "Chúng tôi có thể giúp gì?", "Hỏi về kết nối, vấn đề kỹ thuật, gói dịch vụ hoặc báo cáo an toàn.", button("create-ticket", `${svg(svgPaths.plus, 14)} Gửi yêu cầu mới`, "btn btn-primary"))}<div class="sectionline"><h2>Yêu cầu của bạn</h2></div><div class="panel">${t.length ? t.map((x) => `<div class="list-row"><div><b>${esc(x.title)}</b><div class="fsmall muted">${date(x.created)} · ${esc(x.category)}</div></div><div style="display:flex;align-items:center;gap:10px"><span class="chip ${x.status === "open" ? "pending" : "accepted"}">${x.status === "open" ? "Đang xử lý" : "Đã đóng"}</span>${button("view-ticket", "Xem trao đổi", "btn btn-outline btn-sm", `data-id="${x.id}"`)}</div></div>`).join("") : dataEmpty(svg(svgPaths.support, 24), "Chưa có yêu cầu hỗ trợ", "Nhóm vận hành sẽ phản hồi yêu cầu tại đây.", button("create-ticket", "Gửi yêu cầu mới"))}</div>`;
+}
+function ticketPage() {
+  const t = S.ticket;
+  if (!t) return dataEmpty(svg(svgPaths.loader, 24), "Đang tải", "Vui lòng chờ.");
+  let x = t.ticket;
+  let isAdmin = !!S.me.user.is_admin;
+  return `${hdr("TRUNG TÂM HỖ TRỢ", esc(x.title), `${esc(x.user_name)} · Gửi ngày ${date(x.created)}`, button(isAdmin ? "go-admin" : "go-support", isAdmin ? "← Quản trị" : "← Danh sách yêu cầu", "btn btn-outline"))}<div class="panel" style="margin-top:20px"><div class="list-row"><div><b>Yêu cầu ban đầu</b><p class="fsmall" style="white-space:pre-wrap">${esc(x.body)}</p></div><span class="chip ${x.status === "open" ? "pending" : "accepted"}">${x.status === "open" ? "Đang xử lý" : "Đã đóng"}</span></div>${t.replies.map((r) => `<div class="list-row"><div><b>${esc(r.sender_name)} · ${date(r.created)}</b><p class="fsmall" style="white-space:pre-wrap">${esc(r.body)}</p></div></div>`).join("")}${x.status === "open" ? `<form id="ticket-reply-form" style="margin-top:22px"><div class="field"><label>Phản hồi</label><textarea name="body" required minlength="2" maxlength="1500" rows="3" placeholder="Viết nội dung phản hồi..."></textarea></div><button class="btn btn-primary" type="submit">Gửi phản hồi</button></form>` : ""}</div>${isAdmin && x.status === "open" ? `<div style="margin-top:16px">${button("admin-close-ticket", "✓ Đóng yêu cầu hỗ trợ", "btn btn-outline", `data-id="${x.id}"`)}</div>` : ""}`;
+}
+
+function adminUserList() {
+  const result = S.adminUsers;
+  if (!result) return dataEmpty(svg(svgPaths.loader, 24), "Đang tải danh sách", "Vui lòng chờ.");
+  const { q, status } = S.adminUserFilter;
+  const pageCount = Math.max(1, Math.ceil(result.total / result.page_size));
+  const rows = result.users
+    .map((u) => {
+      const account = u.banned
+        ? '<span class="chip declined">Đã khóa</span>'
+        : '<span class="chip accepted">Đang hoạt động</span>';
+      const role = u.is_admin ? '<span class="chip">Quản trị</span>' : "";
+      const profile = !u.profile_complete
+        ? "Chưa hoàn thành"
+        : u.profile_visible
+          ? "Đang hiển thị"
+          : "Đang ẩn";
+      const verified = u.student_verified
+        ? '<span class="chip accepted">Đã xác minh thẻ</span>'
+        : "";
+      const action = u.is_admin
+        ? ""
+        : button(
+            u.banned ? "admin-unban" : "admin-ban",
+            u.banned ? "Mở khóa" : "Khóa tài khoản",
+            u.banned ? "btn btn-outline btn-sm" : "btn btn-danger btn-sm",
+            `data-id="${esc(u.id)}"`,
+          );
+      return `<div class="list-row admin-user-row">
+      <div><b>${esc(u.name)}</b><div class="muted fsmall">${esc(u.email)} · Đăng ký ${date(u.created)}</div>
+      <div class="admin-user-tags">${account}${role}${verified}</div></div>
+      <div class="muted fsmall">Gói ${esc(planLabel(u.plan))}<br>Hồ sơ · ${profile}</div>
+      <div>${action}</div>
+    </div>`;
+    })
+    .join("");
+
+  return `<section class="panel admin-section">
+    <h2>Quản lý người dùng</h2>
+    <form id="admin-users-filter" class="admin-filters">
+      <div class="field"><label for="admin-user-search">Tìm tài khoản</label>
+      <input id="admin-user-search" name="q" type="search" maxlength="100" placeholder="Tên hoặc email" value="${esc(q)}"></div>
+      <div class="field"><label for="admin-user-status">Trạng thái</label>
+      <select id="admin-user-status" name="status">
+        <option value="all" ${status === "all" ? "selected" : ""}>Tất cả</option>
+        <option value="active" ${status === "active" ? "selected" : ""}>Đang hoạt động</option>
+        <option value="locked" ${status === "locked" ? "selected" : ""}>Đã khóa</option>
+      </select></div>
+      <button class="btn btn-primary" type="submit">Tìm kiếm</button>
+    </form>
+    <p class="fsmall muted" aria-live="polite">${fmt(result.total)} tài khoản</p>
+    ${rows || dataEmpty(svg(svgPaths.search, 24), "Không tìm thấy tài khoản", "Đổi tên, email hoặc bộ lọc rồi tìm lại.")}
+    ${
+      pageCount > 1
+        ? `<div class="admin-pagination">
+      ${button("admin-users-page", "← Trước", "btn btn-outline btn-sm", `data-id="${result.page - 1}" ${result.page <= 1 ? "disabled" : ""}`)}
+      <span>Trang ${result.page}/${pageCount}</span>
+      ${button("admin-users-page", "Sau →", "btn btn-outline btn-sm", `data-id="${result.page + 1}" ${result.page >= pageCount ? "disabled" : ""}`)}
+    </div>`
+        : ""
+    }
+  </section>`;
+}
+
+function adminQueue(heading: string, empty: string, rows: string[]) {
+  return `<section class="panel admin-section"><h2>${heading}</h2>
+    ${rows.length ? rows.join("") : dataEmpty(svg(svgPaths.checkCircle, 24), empty, "Yêu cầu mới sẽ xuất hiện ở đây.")}</section>`;
+}
+
+function adminResultsSection() {
+  const stats = S.inviteFeedbackStats;
+  let feedbackContent: string;
+  if (!stats) {
+    feedbackContent = `<p class="muted">Đang tải dữ liệu...</p>`;
+  } else if (!stats.enough) {
+    feedbackContent = `
+      <div style="margin:14px 0">
+        <span class="chip pending">Chưa đủ dữ liệu (cần ít nhất 5 phản hồi)</span>
+        <p class="muted fsmall" style="margin-top:8px">Hiện có <b>${stats.total}</b>/5 phản hồi có lý do.</p>
+      </div>`;
+  } else {
+    const rows = stats.reasons
+      .map((r) => {
+        const pct =
+          stats.total > 0
+            ? ((r.count / stats.total) * 100).toFixed(1)
+            : "0.0";
+        return `<tr>
+          <td><code>${esc(r.code)}</code></td>
+          <td><b>${esc(r.label)}</b></td>
+          <td style="text-align:right"><b>${r.count}</b></td>
+          <td style="text-align:right">${pct}%</td>
+        </tr>`;
+      })
+      .join("");
+    feedbackContent = `
+      <p class="muted fsmall" style="margin-bottom:12px">Tổng cộng: <b>${stats.total}</b> lời mời được phản hồi kèm lý do.</p>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Mã lý do</th>
+              <th>Lý do</th>
+              <th style="text-align:right">Số lượt</th>
+              <th style="text-align:right">% trên tổng</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>`;
+  }
+
+  return `
+    <section class="panel admin-section" style="margin-bottom:20px">
+      <div class="sectionline">
+        <h2>Lý do từ chối lời mời</h2>
+        ${stats?.enough ? `<span class="chip accepted">${stats.total} phản hồi</span>` : ""}
+      </div>
+      ${feedbackContent}
+    </section>
+    <section class="panel admin-section">
+      <div class="sectionline">
+        <h2>Kết quả check-in ngày 7/30</h2>
+        <span class="chip">Sắp ra mắt</span>
+      </div>
+      <p class="muted">Sẽ có khi bật khảo sát sau chuyển vào</p>
+    </section>`;
+}
+
+function adminPage() {
+  const overview = S.admin;
+  if (!overview)
+    return dataEmpty(
+      "◌",
+      "Đang tải",
+      "Vui lòng chờ.",
+      button("admin-refresh", "Tải lại"),
+    );
+  const counts: Record<AdminSection, number> = {
+    users: overview.stats.users,
+    student: overview.stats.pending_student_verifications,
+    risks: overview.stats.pending_risks || 0,
+    tickets: overview.stats.open_tickets,
+    reports: overview.stats.open_reports,
+    plans: overview.stats.pending_plans,
+    rewards: overview.stats.pending_rewards,
+    results: overview.stats.invite_feedback || 0,
+  };
+  const sections = Object.entries(adminSections)
+    .map(([key, label]) =>
+      button(
+        "admin-section",
+        `${label} <span class="chip">${fmt(counts[key as AdminSection])}</span>`,
+        S.adminSection === key
+          ? "btn btn-primary btn-sm"
+          : "btn btn-outline btn-sm",
+        `data-id="${key}" aria-pressed="${S.adminSection === key}"`,
+      ),
+    )
+    .join("");
+
+  const decisionButtons = (action: string, id: string) =>
+    button(
+      action,
+      "Duyệt",
+      "btn btn-primary btn-sm",
+      `data-id="${esc(id)}" data-status="approve"`,
+    ) +
+    button(
+      action,
+      "Từ chối",
+      "btn btn-outline btn-sm",
+      `data-id="${esc(id)}" data-status="reject"`,
+    );
+
+  let content: string;
+  switch (S.adminSection) {
+    case "users":
+      content = adminUserList();
+      break;
+    case "student":
+      content = studentVerificationQueue();
+      break;
+    case "tickets":
+      content = adminQueue(
+        "Yêu cầu hỗ trợ đang mở",
+        "Không có yêu cầu hỗ trợ đang mở",
+        overview.tickets.map(
+          (x) =>
+            `<div class="list-row"><div><b>${esc(x.title)}</b><div class="fsmall muted">${esc(x.name)} · ${date(x.created)}</div></div>
+        ${button("admin-open-ticket", "Xem và trả lời", "btn btn-outline btn-sm", `data-id="${esc(x.id)}"`)}</div>`,
+        ),
+      );
+      break;
+    case "reports":
+      content = adminQueue(
+        "Báo cáo cần xử lý",
+        "Không có báo cáo đang mở",
+        overview.reports.map(
+          (x) =>
+            `<div class="list-row"><div><b>${esc(x.reason)}</b><div class="fsmall muted">
+        Người báo cáo: ${esc(x.reporter_name)} · Người bị báo cáo: ${esc(x.reported_name)} · ${date(x.created)}</div></div>
+        <div class="admin-actions">${x.reported_is_admin ? "" : button(x.reported_banned ? "admin-unban" : "admin-ban", x.reported_banned ? "Mở khóa" : "Khóa tài khoản", x.reported_banned ? "btn btn-outline btn-sm" : "btn btn-danger btn-sm", `data-id="${esc(x.reported_id)}"`)}
+        ${button("admin-resolve", "Đánh dấu đã xử lý", "btn btn-outline btn-sm", `data-id="${esc(x.id)}"`)}</div></div>`,
+        ),
+      );
+      break;
+    case "plans":
+      content = adminQueue(
+        "Yêu cầu nâng cấp đang chờ",
+        "Không có yêu cầu nâng cấp",
+        overview.plans.map(
+          (x) =>
+            `<div class="list-row"><div><b>${esc(x.name)} · Gói ${esc(planLabel(x.plan))}</b><div class="fsmall muted">
+        ${esc(x.email)} · ${date(x.created)} · Trừ ${money(x.credit_to_apply || 0)} credit ·
+        Còn ${money(Math.max(0, planPrice(x.plan) - (x.credit_to_apply || 0)))} cần thanh toán ngoài ứng dụng
+        ${x.note ? " · " + esc(x.note) : ""}</div></div><div class="admin-actions">${decisionButtons("admin-plan", x.id)}</div></div>`,
+        ),
+      );
+      break;
+    case "rewards":
+      content = adminQueue(
+        "Thưởng giới thiệu chờ duyệt",
+        "Không có thưởng chờ duyệt",
+        overview.rewards.map(
+          (x) =>
+            `<div class="list-row"><div><b>${esc(x.referrer_name)} giới thiệu ${esc(x.referred_name)}</b>
+        <div class="fsmall muted">Thưởng: ${money(x.amount)}</div></div><div class="admin-actions">${decisionButtons("admin-reward", x.id)}</div></div>`,
+        ),
+      );
+      break;
+    case "results":
+      content = adminResultsSection();
+      break;
+    case "risks":
+      content = adminQueue(
+        "Cảnh báo rủi ro chưa xử lý",
+        "Không có cảnh báo rủi ro nào",
+        (overview.risks || []).map((x) => {
+          const levelBadge =
+            x.level === "high"
+              ? '<span class="chip" style="background:#fee2e2;color:#991b1b;font-weight:700">Cao</span>'
+              : x.level === "medium"
+                ? '<span class="chip" style="background:#fef3c7;color:#92400e;font-weight:700">Trung bình</span>'
+                : '<span class="chip">Thấp</span>';
+          const kindLabel =
+            x.kind === "message"
+              ? "Tin nhắn"
+              : x.kind === "listing"
+                ? "Tin ở ghép"
+                : "Hồ sơ";
+          const reasons = Array.isArray(x.reasons)
+            ? x.reasons.join(", ")
+            : String(x.reasons);
+          return `<div class="list-row"><div><div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">${levelBadge} <b>${kindLabel}</b> <span class="fsmall muted">Nguồn: ${x.source === "model" ? "✦ AI" : x.source === "rules" ? "Quy tắc" : esc(x.source)}</span></div><div class="fsmall" style="color:#b91c1c;margin-bottom:4px"><strong>Lý do:</strong> ${esc(reasons)}</div>${x.content_preview ? `<div class="fsmall" style="background:#f8fafc;padding:6px 10px;border-radius:6px;margin:4px 0;white-space:pre-wrap">${esc(x.content_preview)}</div>` : ""}<div class="fsmall muted">${x.author_name ? `Người gửi: ${esc(x.author_name)} · ` : ""}${date(x.created)}</div></div><div class="admin-actions">${button("admin-review-risk", "Đã xem", "btn btn-outline btn-sm", `data-id="${esc(x.id)}"`)}</div></div>`;
+        }),
+      );
+      break;
+  }
+
+  const stats = [
+    ["pending_risks", "Cảnh báo rủi ro"],
+    ["profiles", "Hồ sơ hoàn thành"],
+    ["invites", "Lời mời"],
+    ["houses", "Góc sống chung"],
+    ["messages", "Tin nhắn"],
+  ]
+    .map(
+      ([key, label]) =>
+        `<div class="stat-card"><div><strong>${fmt(overview.stats[key])}</strong><small>${label}</small></div></div>`,
+    )
+    .join("");
+  return `${hdr(
+    "BẢNG ĐIỀU KHIỂN",
+    "Quản trị vận hành",
+    "Quản lý tài khoản và xử lý các yêu cầu của người dùng.",
+    button("admin-refresh", "Làm mới", "btn btn-outline"),
+  )}
+    <nav class="admin-sections" aria-label="Các mục quản trị">${sections}</nav>
+    ${overview.risks && overview.risks.length > 0 && S.adminSection !== "risks"
+      ? `<div class="alert" style="margin:16px 0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <div style="display:flex;align-items:center;gap:8px">${svg(svgPaths.alert, 16)} <span><strong>Cảnh báo rủi ro:</strong> Có ${overview.risks.length} cảnh báo cần xem xét.</span></div>
+          ${button("admin-section", "Xem chi tiết →", "btn btn-outline btn-sm", 'data-id="risks"')}
+        </div>`
+      : ""}
+    ${content}
+    <div class="sectionline"><h2>Tổng quan hoạt động</h2></div><div class="kpi-grid">${stats}</div>`;
+}
+function dialogMarkup() {
+  let d = S.dialog;
+  if (!d) return "";
+  let content = "";
+  if (d.type === "meeting") {
+    content = `<div class="dialog-header"><div><h2>Đề xuất lịch hẹn</h2><p>Chọn giờ theo thiết bị của bạn. Ưu tiên nơi công cộng cho lần gặp đầu.</p></div>
+      ${button("close-dialog", "Đóng", "btn btn-outline btn-sm")}</div>
+      <form id="meeting-form">
+        <div class="field"><label for="meeting-start">Ngày và giờ</label><input id="meeting-start" type="datetime-local" name="starts_at" required></div>
+        <div class="field"><label for="meeting-location">Địa điểm</label><input id="meeting-location" name="location" minlength="3" maxlength="160" placeholder="Ví dụ: Sảnh thư viện" required></div>
+        <div class="field"><label for="meeting-note">Ghi chú (tùy chọn)</label><textarea id="meeting-note" name="note" maxlength="500" rows="3"></textarea></div>
+        <footer><button type="submit" class="btn btn-primary">Gửi đề xuất</button></footer>
+      </form>`;
+  }
+  const close = `<button class="dialog-close" data-action="close-dialog" aria-label="Đóng">${svg(svgPaths.close, 16)}</button>`;
+  if (d.type === "comparison") {
+    content = `<div class="dialog-header"><div><h2 id="comparison-title" tabindex="-1">So sánh hồ sơ ở ghép</h2>
+      <p class="muted fsmall">Vuốt ngang nếu cần để xem các hồ sơ đã chọn.</p></div>${close}</div>${comparisonTable()}`;
+  }
+  if (d.type === "ai" && d.ai) {
+    const ai = d.ai;
+    content = `<div class="dialog-header"><div><div class="eyebrow">TRỢ LÝ Ở GHÉP</div>
+      <h2>${assistanceTitles[ai.task]}</h2></div>${close}</div>
+      <p class="muted fsmall">Khi bạn chọn tạo gợi ý, trợ lý có thể gửi các chủ đề về thói quen đã rút gọn cho Google Gemini. Tên, ảnh, tin nhắn và số tiền cụ thể được giữ trong RoommateMatch.</p>
+      ${ai.pending ? '<p role="status">Đang tạo gợi ý…</p>' : ""}
+      ${ai.error ? `<p class="alert" role="alert">${esc(ai.error)}</p>` : ""}
+      ${
+        ai.result
+          ? `<div class="ai-result"><small class="chip">${ai.result.source === "model" ? "Soạn bằng Gemini" : "Gợi ý theo quy tắc"}</small>
+        <p>${esc(ai.result.text)}</p></div>`
+          : ""
+      }
+      <footer>
+        ${button("close-dialog", ai.task === "match" ? "Về hồ sơ" : "Đóng", "btn btn-outline")}
+        ${button("generate-ai", ai.result ? "Tạo lại" : "Tạo gợi ý", "btn btn-outline", ai.pending ? "disabled" : "")}
+      ${ai.result && (ai.task === "bio" || ai.task === "starter") ? button("use-ai", ai.task === "bio" ? "Đưa vào hồ sơ" : "Đưa vào ô soạn", "btn btn-primary") : ""}
+      ${ai.result && ai.task === "questions" ? button("copy-ai-questions", "Sao chép câu hỏi", "btn btn-primary") : ""}
+      </footer>`;
+  }
+  if (d.type === "person") {
+    const p = currentProfiles().find((p) => p.id === d.id);
+    if (!p) return "";
+    const m = p.match;
+    const habitRows = m.detail_you
+      .map((x) => {
+        const trait = traits.find((t) => t.k === x.key);
+        if (!trait) return "";
+        const habitText = trait.options[x.habit - 1] ?? String(x.habit);
+        const acceptText =
+          x.accept[0] === x.accept[1]
+            ? trait.options[x.accept[0] - 1]
+            : `Từ “${trait.options[x.accept[0] - 1]}” → “${trait.options[x.accept[1] - 1]}”`;
+        const mismatch = x.score < 70;
+        const badgeClass = x.score >= 85 ? "accepted" : x.score >= 60 ? "" : "pending";
+        return `<div class="drawer-habit-row${mismatch ? " mismatch" : ""}">
+          <div class="drawer-habit-main">
+            <div class="drawer-habit-name">${esc(trait.name)}</div>
+            <div class="drawer-habit-meta">Họ: <b>${esc(habitText)}</b> · Ranh giới bạn chọn: ${esc(acceptText)}</div>
+          </div>
+          <div class="drawer-habit-status"><span class="chip ${badgeClass}">${x.score}%</span></div>
+        </div>`;
+      })
+      .join("");
+    return `<div class="drawer-overlay" data-action="overlay-close">
+      <aside class="person-drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-person-title">
+        <header class="drawer-header">
+          <div class="drawer-person-head">
+            ${avatar(p.name, Number(p.age) % 2 === 0 ? "blue" : "pink")}
+            <div class="drawer-title-wrap">
+              <div class="eyebrow">HỒ SƠ Ở GHÉP${p.student_verified ? " · SINH VIÊN ĐÃ XÁC MINH" : ""}</div>
+              <h2 id="drawer-person-title">${esc(p.name)}${p.student_verified ? ` <span class="verified-tick" title="Đã xác minh sinh viên">${svg(svgPaths.checkCircle, 15)}</span>` : ""} · ${m.score}/100</h2>
+              <p class="muted fsmall" style="margin:0">${esc(p.school || "Thành viên")} · ${esc(p.area)} · ${p.age} tuổi${p.hometown ? ` · Quê: ${esc(p.hometown)}` : ""}</p>
+            </div>
+          </div>
+          ${close}
+        </header>
+        <div class="drawer-body">
+          <div class="drawer-bio-card">
+            <p>${esc(p.bio || "Người dùng chưa thêm đoạn giới thiệu.")}</p>
+            <div class="drawer-facts">
+              <span class="chip">${money(p.budget_min * 1000)}–${money(p.budget_max * 1000)}/tháng</span>
+              <span class="chip">${p.move_days === 0 ? "Chuyển vào ngay" : `Chuyển sau ${p.move_days} ngày`}</span>
+              ${p.student_verified ? `<span class="chip accepted">${svg(svgPaths.checkCircle, 13)} Đã xác minh sinh viên</span>` : ""}
+              ${p.lifestyle?.compared ? `<span class="chip">${esc(lifestyleSummary(p))}</span>` : ""}
+            </div>
+          </div>
+          <div class="detail-grid">
+            <div class="score-tile"><small>Bạn chấp nhận thói quen họ</small><strong>${m.you_accept}%</strong><div class="meter"><span style="width:${m.you_accept}%"></span></div></div>
+            <div class="score-tile"><small>Họ chấp nhận thói quen bạn</small><strong>${m.other_accept}%</strong><div class="meter"><span style="width:${m.other_accept}%"></span></div></div>
+          </div>
+          ${scoreBreakdown(m)}
+          <section>
+            <div class="drawer-section-title">
+              <span>Phân tích thói quen &amp; ranh giới</span>
+              <span class="chip ${m.eligible ? "accepted" : "pending"}">${m.eligible ? "✓ Đạt ngưỡng sàng lọc" : "Cần trao đổi"}</span>
+            </div>
+            <div class="drawer-habit-list">${habitRows}</div>
+          </section>
+          <div class="alert ${m.eligible ? "good" : "danger"}">${m.eligible ? "Hai hồ sơ đạt ngưỡng sàng lọc. Hãy trò chuyện kỹ trước khi quyết định sống chung." : esc(m.reasons.join("; "))}</div>
+          ${lifestyleDetail(p)}
+        </div>
+        <footer class="drawer-footer">
+          <div class="drawer-footer-left">
+            ${button("open-ai", `${svg(svgPaths.spark, 13)} AI giải thích`, "btn btn-outline btn-sm", `data-status="match" data-id="${p.id}"`)}
+            ${button("report-user", "Báo cáo", "btn btn-danger btn-sm", `data-id="${p.id}"`)}
+            ${button("block-user", "Chặn", "btn btn-outline btn-sm", `data-id="${p.id}"`)}
+          </div>
+          <div class="drawer-footer-right">
+            ${button("close-dialog", "Đóng", "btn btn-outline btn-sm")}
+            ${m.eligible ? button("send-invite", `${svg(svgPaths.send, 13)} Gửi lời mời`, "btn btn-primary btn-sm", `data-id="${p.id}" ${S.me.limits.remaining <= 0 ? "disabled" : ""}`) : ""}
+          </div>
+        </footer>
+      </aside>
+    </div>`;
+  }
+  if (d.type === "expense") {
+    let o = S.house,
+      h = o.house;
+    let otherName = o.other_id === h.from_id ? h.from_name : h.to_name;
+    content = `<div class="dialog-header"><div><h2>Thêm hóa đơn</h2><p class="fsmall muted">Số tiền sẽ được chia đều giữa hai người.</p></div>${close}</div><form id="expense-form"><div class="field"><label>Tên khoản chi</label><input name="title" required maxlength="90" placeholder="Tiền phòng tháng 11"></div><div class="field"><label>Số tiền (đồng)</label><input name="amount" required min="1000" max="100000000" type="number" step="1000" placeholder="3600000"></div><div class="field"><label>Người đã thanh toán</label><select name="payer_id"><option value="${S.me.user.id}">Tôi đã trả</option><option value="${o.other_id}">${esc(otherName)} đã trả</option></select></div><footer>${button("close-dialog", "Hủy", "btn btn-outline")}<button type="submit" class="btn btn-primary">Lưu khoản chi</button></footer></form>`;
+  }
+  if (d.type === "agreement")
+    content = `<div class="dialog-header"><div><h2>Thêm thỏa thuận</h2><p class="fsmall muted">Ghi lại nội dung cả hai đã thống nhất.</p></div>${close}</div><form id="agreement-form"><div class="field"><label>Nội dung</label><textarea name="title" required minlength="5" maxlength="240" rows="4" placeholder="Ví dụ: Đóng tiền nhà trước ngày 05 mỗi tháng"></textarea></div><footer>${button("close-dialog", "Hủy", "btn btn-outline")}<button class="btn btn-primary" type="submit">Thêm thỏa thuận</button></footer></form>`;
+  if (d.type === "gift")
+    content = `<div class="dialog-header"><div><h2>Tặng Room Credit</h2><p class="fsmall muted">Số dư: ${money(S.referrals?.credits || 0)}</p></div>${close}</div><form id="gift-form"><div class="field"><label>Mã giới thiệu của người nhận</label><input name="recipient_code" required placeholder="RMXXXXXXXX" maxlength="20"></div><div class="field"><label>Số credit tặng (tối thiểu 10.000)</label><input name="amount" type="number" min="10000" step="1000" max="${S.referrals?.credits || 0}" required value="10000"></div><div class="alert">Người nhận có thể dùng Room Credit để giảm phí nâng cấp.</div><footer>${button("close-dialog", "Hủy", "btn btn-outline")}<button class="btn btn-primary" type="submit">Xác nhận tặng</button></footer></form>`;
+  if (d.type === "plan") {
+    const spec = planById(d.plan || "advance");
+    content = `<div class="dialog-header"><div><h2>Yêu cầu nâng cấp gói ${esc(spec.name)}</h2><p class="muted fsmall">Giá đề xuất ${money(spec.price)} · Hiệu lực ${esc(spec.validity)}. Bước này không phát sinh thanh toán.</p></div>${close}</div><form id="plan-form"><div class="alert">Đừng chuyển khoản cho người lạ. Chỉ thực hiện thanh toán khi có thông báo và thông tin xác minh chính thức từ nhóm vận hành.</div><div class="field" style="margin-top:15px"><label>Room Credit muốn áp dụng (số dư ${money(S.me.user.credits)})</label><input name="credit_to_apply" type="number" min="0" step="1000" max="${Math.min(S.me.user.credits, spec.price)}" value="0"></div><div class="field"><label>Ghi chú / nhu cầu</label><textarea name="note" rows="3" maxlength="600" placeholder="Tôi muốn nâng cấp cho đợt tìm bạn ở ghép này..."></textarea></div><footer>${button("close-dialog", "Hủy", "btn btn-outline")}<button class="btn btn-primary" type="submit">Gửi yêu cầu</button></footer></form>`;
+  }
+  if (d.type === "report" || d.type === "report-listing")
+    content = `<div class="dialog-header"><div><h2>${d.type === "report-listing" ? "Báo cáo tin ở ghép" : "Báo cáo hồ sơ"}</h2><p class="fsmall muted">Mô tả cụ thể hành vi để quản trị viên xem xét.</p></div>${close}</div><form id="report-form"><div class="field"><label>Lý do báo cáo (ít nhất 10 ký tự)</label><textarea name="reason" required minlength="10" maxlength="400" rows="4" placeholder="Ví dụ: Hồ sơ đăng sai thông tin, yêu cầu đặt cọc qua tài khoản lạ..."></textarea></div><footer>${button("close-dialog", "Hủy", "btn btn-outline")}<button type="submit" class="btn btn-primary">Gửi báo cáo</button></footer></form>`;
+  if (d.type === "ticket")
+    content = `<div class="dialog-header"><div><h2>Gửi yêu cầu hỗ trợ</h2><p class="fsmall muted">Đội vận hành sẽ phản hồi trong ứng dụng.</p></div>${close}</div><form id="ticket-form"><div class="field"><label>Chủ đề</label><select name="category"><option value="matching">Tìm bạn ở ghép</option><option value="technical">Lỗi kỹ thuật</option><option value="billing">Gói dịch vụ / Room Credit</option><option value="safety">An toàn và tài khoản</option><option value="other">Khác</option></select></div><div class="field"><label>Tiêu đề</label><input name="title" required minlength="5" maxlength="100" placeholder="Không thấy hồ sơ phù hợp"></div><div class="field"><label>Mô tả vấn đề</label><textarea name="body" required minlength="15" maxlength="1500" rows="5" placeholder="Nêu vấn đề bạn gặp và kết quả mong muốn..."></textarea></div><footer>${button("close-dialog", "Hủy", "btn btn-outline")}<button type="submit" class="btn btn-primary">Gửi yêu cầu</button></footer></form>`;
+  if (d.type === "link-google") {
+    content = `<div class="dialog-header"><div><h2>Liên kết tài khoản Google</h2></div>${close}</div>
+      <p>Nhập mật khẩu RoommateMatch, rồi chọn tài khoản Google có cùng email <strong>${esc(S.me.user.email)}</strong>.</p>
+      <form id="link-google-form"><label class="field"><span>Mật khẩu RoommateMatch</span><input name="password" required type="password" autocomplete="current-password"></label>
+      <footer><button type="submit" class="btn btn-primary">Xác nhận và tiếp tục với Google</button></footer></form>`;
+  }
+  if (d.type === "delete") {
+    const confirmDeletion = S.me.auth?.password === false
+      ? S.googleEnabled
+        ? `<footer>${button("delete-google", "Xác nhận qua Google để xóa", "btn btn-danger")}</footer>`
+        : `<p>Chưa thể xác nhận qua Google. Bạn có thể thử lại sau.</p>`
+      : `<form id="delete-form" style="margin-top:15px"><label class="field"><span>Nhập mật khẩu để xác nhận</span><input name="password" required type="password" autocomplete="current-password"></label>
+        <footer>${button("close-dialog", "Hủy", "btn btn-outline")}<button type="submit" class="btn btn-danger">Xóa vĩnh viễn</button></footer></form>`;
+    content = `<div class="dialog-header"><div><h2>Xóa tài khoản vĩnh viễn</h2></div>${close}</div>
+      <div class="alert danger">Thao tác xóa sẽ loại bỏ hồ sơ, lịch sử lời mời, tin nhắn liên quan và dữ liệu kết nối. Không thể khôi phục.</div>${confirmDeletion}`;
+  }
+  if (d.type === "confirm-house")
+    content = `<div class="dialog-header"><div><h2>Tạo Góc sống chung</h2></div>${close}</div><p>Hai bạn đã đồng ý kết nối. Chỉ tạo không gian chung khi thực sự thống nhất ở cùng.</p><div class="alert">Người còn lại sẽ thấy không gian và dữ liệu hóa đơn. Chức năng này không tạo hợp đồng thuê nhà.</div><footer>${button("close-dialog", "Hủy", "btn btn-outline")}${button("confirm-new-house", "Tạo Góc sống chung", "btn btn-primary", `data-id="${d.id}"`)}</footer>`;
+  if (d.type === "decline-invite") {
+    const selected = new Set(d.reasons || []);
+    const chips = Object.entries(inviteDeclineReasons)
+      .map(([code, label]) => {
+        const active = selected.has(code);
+        return `<button type="button" class="chip ${active ? "accepted" : ""}" style="cursor:pointer;border:1px solid ${active ? "#138564" : "#cbded2"};padding:8px 13px;font-size:12px;background:${active ? "#e0f6e9" : "#fff"}" data-action="toggle-decline-reason" data-code="${code}">${active ? "✓ " : ""}${esc(label)}</button>`;
+      })
+      .join("");
+    content = `<div class="dialog-header"><div><h2>Bạn có muốn cho biết lý do?</h2><p class="fsmall muted">Không bắt buộc, người gửi sẽ không thấy. Bạn có thể chọn tối đa 4 lý do.</p></div>${close}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin:18px 0">${chips}</div>
+      <footer>${button("skip-decline-invite", "Bỏ qua và từ chối", "btn btn-outline", `data-id="${d.id}"`)}${button("submit-decline-invite", "Gửi và từ chối", "btn btn-primary", `data-id="${d.id}"`)}</footer>`;
+  }
+  if (d.type === "end-house")
+    content = `<div class="dialog-header"><div><h2>Kết thúc Góc sống chung</h2></div>${close}</div><p>Góc sống chung sẽ được lưu trữ và không còn hiển thị trong danh sách đang hoạt động. Hồ sơ tìm bạn của bạn sẽ được kích hoạt lại.</p><footer>${button("close-dialog", "Hủy", "btn btn-outline")}${button("confirm-end-house", "Kết thúc", "btn btn-danger")}</footer>`;
+  const comparison = d.type === "comparison";
+  return `<div class="dialog-overlay" data-action="overlay-close"><div class="dialog${comparison ? " comparison-dialog" : ""}" ${comparison ? 'aria-labelledby="comparison-title"' : ""} role="dialog" aria-modal="true">${content}</div></div>`;
+}
+
+function closeDialog(chatDraft?: string) {
+  const dialog = S.dialog;
+  S.dialog =
+    dialog?.ai?.task === "match" ? { type: "person", id: dialog.id } : null;
+  if (dialog?.ai?.task === "starter" && S.chatId && chatDraft !== undefined)
+    S.chatDrafts.set(S.chatId, chatDraft);
+  render();
+  if (dialog?.ai?.task === "starter")
+    $('#chat-form input[name="body"]')?.focus();
+  if (dialog?.type === "comparison")
+    $('[data-action="open-comparison"]')?.focus();
+}
+
+interface AssistantChatMessage {
+  id: string;
+  sender: "user" | "assistant";
+  text: string;
+  sources?: AssistantSource[];
+  source?: "model" | "rules";
+  privacyFiltered?: boolean;
+  search?: {
+    token?: string;
+    profiles: AssistantSearchResultItem[];
+  };
+  preview?: AssistantInvitePreview;
+  messageDraft?: AssistantMessageDraft;
+  listingDraft?: AssistantListingDraft;
+  publishedListingId?: string;
+  messageRecipients?: Pick<Extract<ApiResponses["/assistant/chat"], { type: "message_recipients" }>, "recipients" | "prompt">;
+  confirmed?: boolean;
+  needs_login?: boolean;
+  is_error?: boolean;
+}
+
+function createAssistantState(owner: string | null) {
+  const messages: AssistantChatMessage[] = [{
+    id: "welcome",
+    sender: "assistant",
+    text: "Xin chào! Mình là **Trợ lý RoommateMatch**. Bạn có thể hỏi về sản phẩm, tìm và lưu hồ sơ, gửi lời mời hoặc soạn tin nhắn cho người đã kết nối.",
+  }];
+  return {
+    owner,
+    isOpen: false,
+    isLoading: false,
+    consent: false,
+    composer: "",
+    messages,
+    searchToken: undefined as string | undefined,
+    listingEditor: undefined as AssistantListingDraft | undefined,
+  };
+}
+
+let assistantState = createAssistantState(null);
+
+function syncAssistantSession() {
+  const owner = S.me?.user.id ?? null;
+  if (assistantState.owner !== owner) assistantState = createAssistantState(owner);
+}
+
+function getAssistantRoot(): HTMLElement {
+  let el = document.getElementById("assistant-root");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "assistant-root";
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
+function formatAssistantText(text: string): string {
+  const safe = esc(text);
+  const bold = safe.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  const italic = bold.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+  return italic.replace(/\n/g, "<br>");
+}
+
+async function sendAssistantMessage(rawText: string, options: { searchToken?: string; inviteId?: string } = {}) {
+  syncAssistantSession();
+  const state = assistantState;
+  const text = rawText.trim();
+  if (!text || state.isLoading) return;
+
+  state.messages.push({ id: "msg_" + Date.now(), sender: "user", text });
+  state.isLoading = true;
+  renderAssistant();
+
+  try {
+    const res = await send<ApiResponses["/assistant/chat"]>("/assistant/chat", {
+      message: text,
+      consent: state.consent,
+      search_token: options.searchToken ?? state.searchToken,
+      message_invite_id: options.inviteId,
+    });
+    if (state !== assistantState) return;
+
+    const message: AssistantChatMessage = { id: "msg_bot_" + Date.now(), sender: "assistant", text: res.text };
+    if (res.type === "search_results") {
+      state.searchToken = res.search_token;
+      message.search = { token: res.search_token, profiles: res.profiles };
+      if (res.saved_profile) {
+        S.savedProfiles = null;
+        if (S.page === "saved" || S.page === "discover") void loadPage(S.page);
+      }
+    } else if (res.type === "invite_preview") {
+      message.preview = res.preview;
+    } else if (res.type === "message_recipients") {
+      message.messageRecipients = res;
+    } else if (res.type === "message_draft") {
+      message.messageDraft = res.draft;
+    } else if (res.type === "listing_draft") {
+      message.listingDraft = res.draft;
+    } else if (res.type === "save_result") {
+      S.savedProfiles = null;
+      if (S.page === "saved" || S.page === "discover") void loadPage(S.page);
+    } else if (res.type === "login_required") {
+      message.needs_login = true;
+    } else if (res.type === "answer") {
+      message.sources = res.sources;
+      message.source = res.source;
+      message.privacyFiltered = res.privacy_filtered;
+    } else if (res.type === "error") {
+      message.is_error = true;
+    }
+    state.messages.push(message);
+  } catch (err) {
+    if (state !== assistantState) return;
+    state.messages.push({
+      id: "err_" + Date.now(),
+      sender: "assistant",
+      text: err instanceof Error ? err.message : "Không thể xử lý yêu cầu.",
+      is_error: true,
+    });
+  } finally {
+    if (state === assistantState) {
+      state.isLoading = false;
+      renderAssistant();
+    }
+  }
+}
+
+async function confirmAssistantAction(messageId: string) {
+  syncAssistantSession();
+  const state = assistantState;
+  if (state.isLoading) return;
+  const entry = state.messages.find(({ id }) => id === messageId);
+  const draft = entry?.messageDraft;
+  const token = draft?.confirmation_token ?? entry?.preview?.confirmation_token;
+  if (!entry || entry.confirmed || !token) return;
+  if (draft && !draft.body.trim()) {
+    notify("Nhập nội dung trước khi gửi tin nhắn.", true);
+    return;
+  }
+  state.isLoading = true;
+  renderAssistant();
+
+  try {
+    const result = draft
+      ? await send<ApiResponses["/assistant/confirm-message"]>("/assistant/confirm-message", {
+          confirmation_token: token, body: draft.body,
+        })
+      : await send<ApiResponses["/assistant/confirm-invite"]>("/assistant/confirm-invite", {
+          confirmation_token: token,
+        });
+    if (state !== assistantState) return;
+    entry.confirmed = true;
+    state.messages.push({ id: "bot_conf_" + Date.now(), sender: "assistant", text: result.message });
+    if (draft) {
+      void refreshActivity();
+      if (S.page === "inbox" || (S.page === "chat" && S.chatId === draft.invite_id))
+        void loadPage(S.page);
+    } else if (S.me) {
+      void refreshMe().then(() => {
+        if (state === assistantState) return loadPage(S.page);
+      }).catch(() => {});
+    }
+  } catch (err) {
+    if (state !== assistantState) return;
+    state.messages.push({
+      id: "err_" + Date.now(),
+      sender: "assistant",
+      text: err instanceof Error ? err.message : "Không thể hoàn tất thao tác gửi.",
+      is_error: true,
+    });
+  } finally {
+    if (state === assistantState) {
+      state.isLoading = false;
+      renderAssistant();
+    }
+  }
+}
+
+function assistantQuickChips() {
+  let items: Array<[string, string]>;
+  if (!S.me) {
+    items = [
+      ["Cách tính điểm ghép đôi thế nào?", "Cách ghép đôi"],
+      ["Góc sống chung có tính năng gì?", "Góc sống chung có gì?"],
+      ["Tìm bạn ở ghép Cầu Giấy dưới 3 triệu", "Tìm bạn Cầu Giấy < 3tr"],
+      ["Lời mời hết hạn khi nào?", "Thời hạn lời mời"],
+    ];
+  } else if (S.page === "profile" || S.page === "setup") {
+    items = [
+      ["Cách tính điểm ghép đôi thế nào?", "Cách tính điểm"],
+      ["Tôi cần chuẩn bị giấy tờ gì để xác minh hồ sơ?", "Xác minh giấy tờ"],
+      ["Soạn tin ở ghép", "Soạn tin ở ghép"],
+      ["Xem lượt mời còn lại của tôi", "Xem lượt mời"],
+    ];
+  } else if (S.page === "inbox" || S.page === "chat") {
+    items = [
+      ["Soạn tin nhắn", "Soạn tin nhắn"],
+      ["Lời mời hết hạn khi nào?", "Hạn lời mời"],
+      ["Xem lượt mời còn lại của tôi", "Xem lượt mời"],
+      ["Góc sống chung có tính năng gì?", "Góc sống chung"],
+    ];
+  } else if (S.page === "house" || S.page === "house-detail") {
+    items = [
+      ["Góc sống chung có tính năng gì?", "Góc sống chung"],
+      ["Lời mời hết hạn khi nào?", "Hạn lời mời"],
+      ["Soạn tin nhắn", "Soạn tin nhắn"],
+    ];
+  } else if (S.page === "listings" || S.page === "listing-detail" || S.page === "my-listing") {
+    items = [
+      ["Soạn tin ở ghép", "Soạn tin ở ghép"],
+      ["Tìm bạn ở ghép Cầu Giấy dưới 3 triệu", "Tìm bạn Cầu Giấy < 3tr"],
+      ["Lời mời hết hạn khi nào?", "Hạn lời mời"],
+      ["Xem lượt mời còn lại của tôi", "Xem lượt mời"],
+    ];
+  } else {
+    items = [
+      ["Tìm bạn ở ghép Cầu Giấy dưới 3 triệu", "Tìm bạn Cầu Giấy < 3tr"],
+      ["Xem lượt mời còn lại của tôi", "Xem lượt mời"],
+      ["Cách tính điểm ghép đôi thế nào?", "Cách ghép đôi"],
+      ["Soạn tin ở ghép", "Soạn tin ở ghép"],
+      ["Góc sống chung có tính năng gì?", "Góc sống chung"],
+    ];
+  }
+  return `<div class="assistant-quick-prompts">${items
+    .map(
+      ([prompt, label]) =>
+        `<button type="button" class="assistant-quick-chip" data-action="assistant-chip" data-prompt="${esc(prompt)}">${esc(label)}</button>`,
+    )
+    .join("")}</div>`;
+}
+
+function renderAssistant() {
+  syncAssistantSession();
+  const rootEl = getAssistantRoot();
+  if (!rootEl) return;
+
+  if (!S.me && !isPublicListingPage(S.page) && S.publicView !== "auth") {
+    assistantState.isOpen = false;
+    rootEl.innerHTML = "";
+    return;
+  }
+
+  if (!assistantState.isOpen) {
+    rootEl.innerHTML = `
+      <button type="button" class="assistant-trigger-btn" data-action="assistant-toggle" aria-label="Mở Trợ lý RoommateMatch" title="Trợ lý RoommateMatch">
+        <svg class="assistant-person-svg" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="9" r="3.4" fill="rgba(255,255,255,0.2)"/>
+          <path d="M5.5 20.8c.8-3.3 3.4-4.8 6.5-4.8s5.7 1.5 6.5 4.8"/>
+          <path d="M5.5 11.2v-.7a6.5 6.5 0 0 1 13 0v.7"/>
+          <rect x="3.5" y="10.4" width="2" height="3.6" rx="1" fill="currentColor"/>
+          <rect x="18.5" y="10.4" width="2" height="3.6" rx="1" fill="currentColor"/>
+          <path d="M19.2 14c0 1.2-1.2 1.8-3.2 1.9"/>
+        </svg>
+        <span class="assistant-online-dot" aria-hidden="true"></span>
+        <span class="assistant-trigger-tooltip" aria-hidden="true">Trợ lý</span>
+      </button>
+    `;
+    return;
+  }
+
+  const focused = document.activeElement;
+  const composerFocused = focused instanceof HTMLInputElement && focused.form?.id === "assistant-form";
+  const consentFocused = focused instanceof HTMLInputElement && focused.id === "assistant-consent";
+  const focusedDraft = focused instanceof HTMLTextAreaElement ? focused.dataset.assistantDraft : undefined;
+  const oldScrollTop = rootEl.querySelector("#assistant-chat-body")?.scrollTop;
+  const messagesHtml = assistantState.messages
+    .map((msg) => {
+      let extraHtml = "";
+      if (msg.source) {
+        extraHtml += `<div class="fsmall muted" style="margin-top:6px">${msg.source === "model" ? "AI · Gemini" : "Tra cứu tài liệu"}</div>`;
+      }
+      if (msg.privacyFiltered) {
+        extraHtml += '<div class="fsmall muted">Chỉ từ khóa sản phẩm được gửi cho Gemini. Nội dung còn lại đã được giữ trong RoommateMatch.</div>';
+      }
+
+      if (msg.sources && msg.sources.length > 0) {
+        extraHtml += `<div class="assistant-sources">
+          <strong>Nguồn tham khảo:</strong>
+          <ul style="margin:4px 0 0 16px;padding:0;">
+            ${msg.sources
+              .map(
+                (s) =>
+                  `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title)}</a></li>`,
+              )
+              .join("")}
+          </ul>
+        </div>`;
+      }
+
+      if (msg.search && msg.search.profiles.length > 0) {
+        extraHtml += `<div class="assistant-search-cards" style="margin-top:8px;display:flex;flex-direction:column;gap:8px;">
+          ${msg.search.profiles
+            .map(
+              (p) => `<div class="assistant-card">
+                <div class="assistant-card-head">
+                  <div class="assistant-card-title">#${p.index}. ${esc(p.name)} (${p.age}t)</div>
+                  <span class="assistant-card-score">Phù hợp: ${p.score}/100</span>
+                </div>
+                <div class="assistant-card-facts">
+                  <div>Trường: <strong>${esc(p.school || "Chưa cập nhật")}</strong> | Khu vực: <strong>${esc(p.area)}</strong></div>
+                  <div>Ngân sách: <strong>${(p.budget_min * 1000).toLocaleString("vi-VN")}–${(p.budget_max * 1000).toLocaleString("vi-VN")}đ/tháng</strong></div>
+                  ${p.bio ? `<div style="font-style:italic;margin-top:2px;">“${esc(p.bio.slice(0, 80))}${p.bio.length > 80 ? "..." : ""}”</div>` : ""}
+                </div>
+                <div class="assistant-card-actions">
+                  <button type="button" class="btn btn-outline btn-sm" style="padding:4px 8px;font-size:11px;" data-action="assistant-save-card" data-idx="${p.index}" data-search-token="${esc(msg.search?.token)}">Lưu hồ sơ</button>
+                  <button type="button" class="btn btn-primary btn-sm" style="padding:4px 8px;font-size:11px;" data-action="assistant-invite-card" data-idx="${p.index}" data-search-token="${esc(msg.search?.token)}">Gửi lời mời</button>
+                </div>
+              </div>`,
+            )
+            .join("")}
+        </div>`;
+      }
+
+      if (msg.preview) {
+        if (msg.confirmed) {
+          extraHtml += `<div class="alert good" style="margin-top:8px;font-size:12px;padding:8px 12px;">✓ Lời mời đã được xác nhận gửi tới <strong>${esc(msg.preview.recipient_name)}</strong>.</div>`;
+        } else {
+          extraHtml += `<div class="assistant-preview-box">
+            <div class="assistant-preview-badge">Xem trước lời mời kết nối</div>
+            <div class="assistant-preview-target">Gửi tới: <strong>${esc(msg.preview.recipient_name)}</strong></div>
+            <div class="assistant-preview-details">
+              <div>• Chi phí: <strong>${msg.preview.cost} lượt kết nối</strong></div>
+              <div>• Lượt còn lại sau khi gửi: <strong>${msg.preview.remaining_after} lượt</strong></div>
+              <div>• Thời hạn lời mời: <strong>48 giờ</strong> (tự hoàn lượt nếu không phản hồi)</div>
+            </div>
+            <div class="assistant-preview-actions">
+              <button type="button" class="btn btn-primary btn-sm" data-action="assistant-confirm-action" data-msg-id="${esc(msg.id)}" ${assistantState.isLoading ? "disabled" : ""}>Xác nhận gửi</button>
+              <button type="button" class="btn btn-outline btn-sm" data-action="assistant-cancel-action" data-msg-id="${esc(msg.id)}" ${assistantState.isLoading ? "disabled" : ""}>Hủy</button>
+            </div>
+          </div>`;
+        }
+      }
+
+      if (msg.messageRecipients?.recipients.length) {
+        extraHtml += `<div class="assistant-card-actions">${msg.messageRecipients.recipients.map(({ invite_id, name, created, listing_title }) =>
+          button("assistant-compose-message", esc(`${name} · ${listing_title || date(created)}`), "btn btn-outline btn-sm",
+            `data-id="${esc(invite_id)}" data-prompt="${esc(msg.messageRecipients?.prompt)}"`),
+        ).join("")}</div>`;
+      }
+
+      if (msg.messageDraft) {
+        const draft = msg.messageDraft;
+        if (msg.confirmed) {
+          extraHtml += `<div class="alert good">✓ Đã gửi tin nhắn tới <strong>${esc(draft.recipient_name)}</strong>.</div>`;
+        } else {
+          extraHtml += `<div class="assistant-preview-box">
+            <div class="assistant-preview-badge">${draft.source === "model" ? "Bản nháp · AI Gemini" : "Bản nháp · Mẫu gợi ý"}</div>
+            <div class="assistant-preview-target">Gửi tới <strong>${esc(draft.recipient_name)}</strong></div>
+            <label class="fsmall">Nội dung tin nhắn
+              <textarea class="assistant-input assistant-draft-text" rows="4" maxlength="1500" data-assistant-draft="${esc(msg.id)}" ${assistantState.isLoading ? "readonly" : ""}>${esc(draft.body)}</textarea>
+            </label>
+            <div class="assistant-preview-actions">
+              <button type="button" class="btn btn-primary btn-sm" data-action="assistant-confirm-action" data-msg-id="${esc(msg.id)}" ${assistantState.isLoading ? "disabled" : ""}>Xác nhận gửi</button>
+              <button type="button" class="btn btn-outline btn-sm" data-action="assistant-cancel-action" data-msg-id="${esc(msg.id)}" ${assistantState.isLoading ? "disabled" : ""}>Hủy</button>
+            </div>
+          </div>`;
+        }
+      }
+
+      if (msg.listingDraft) {
+        const { fields, source, replaces_existing } = msg.listingDraft;
+        extraHtml += `<div class="assistant-preview-box">
+          <div class="assistant-preview-badge">${source === "model" ? "Bản nháp · AI Gemini" : "Bản nháp · Mẫu gợi ý"}</div>
+          ${fields.title ? `<strong>${esc(fields.title)}</strong>` : ""}
+          <div class="fsmall">${replaces_existing ? "Bản nháp này sẽ thay tin hiện có nếu bạn xác nhận." : "Kiểm tra các thông tin trước khi đăng."}</div>
+          ${button("assistant-open-listing", "Mở bản nháp", "btn btn-outline btn-sm", `data-id="${esc(msg.id)}"`)}
+        </div>`;
+      }
+      if (msg.publishedListingId) {
+        extraHtml += button("view-listing", "Xem tin đã đăng", "btn btn-outline btn-sm", `data-id="${esc(msg.publishedListingId)}"`);
+      }
+
+      if (msg.needs_login) {
+        extraHtml += `<div style="margin-top:8px;">
+          <button type="button" class="btn btn-primary btn-sm" data-action="assistant-go-login">Đăng nhập / Đăng ký ngay →</button>
+        </div>`;
+      }
+
+      return `<div class="assistant-msg ${msg.sender}">
+        <div class="assistant-bubble">
+          ${msg.is_error ? `<span class="alert" style="display:inline-flex;vertical-align:-2px;margin-right:4px">${svg(svgPaths.alert, 14)}</span>` : ""}${formatAssistantText(msg.text)}
+          ${extraHtml}
+        </div>
+      </div>`;
+    })
+    .join("");
+
+  const quickPromptsHtml = assistantQuickChips();
+  const contextLabel = S.me
+    ? `Đang xem: ${esc(titlemap[S.page])}`
+    : "Sẵn sàng giải đáp &amp; hỗ trợ";
+
+  rootEl.innerHTML = `
+    <section class="assistant-panel" aria-label="Khung chat Trợ lý RoommateMatch" role="region">
+      <header class="assistant-panel-header">
+        <div class="assistant-header-info">
+          <div class="assistant-avatar">${svg(svgPaths.assistantPerson, 20)}</div>
+          <div>
+            <div class="assistant-title">Trợ lý RoommateMatch</div>
+            <div class="assistant-sub"><span class="assistant-dot-live"></span> ${contextLabel}</div>
+          </div>
+        </div>
+        <button type="button" class="assistant-close-btn" data-action="assistant-close" aria-label="Đóng trợ lý" title="Đóng">${svg(svgPaths.close, 15)}</button>
+      </header>
+
+      <div class="assistant-body" id="assistant-chat-body">
+        ${messagesHtml}
+        ${assistantState.isLoading ? `
+          <div class="assistant-typing-indicator" role="status">
+            <div class="assistant-typing-dots">
+              <span></span><span></span><span></span>
+            </div>
+            <span>Trợ lý đang xử lý...</span>
+          </div>
+        ` : ""}
+        ${quickPromptsHtml}
+      </div>
+
+      <footer class="assistant-footer">
+        <label class="assistant-consent-label">
+          <input type="checkbox" id="assistant-consent" ${assistantState.consent ? "checked" : ""}>
+          <span>Đồng ý gửi từ khóa, chủ đề hoặc thông tin đã lọc của tin ở ghép cho Google Gemini.</span>
+        </label>
+        <form id="assistant-form" class="assistant-form">
+          <input
+            type="text"
+            class="assistant-input"
+            name="assistant_message"
+            value="${esc(assistantState.composer)}"
+            maxlength="1000"
+            aria-label="Câu hỏi cho trợ lý"
+            placeholder="Hỏi về sản phẩm hoặc tìm bạn..."
+            autocomplete="off"
+          >
+          <button type="submit" class="assistant-send-btn" ${assistantState.isLoading ? "disabled" : ""}>Gửi</button>
+        </form>
+      </footer>
+    </section>
+  `;
+
+  const bodyEl = document.getElementById("assistant-chat-body");
+  const editor = composerFocused ? $<HTMLInputElement>('#assistant-form [name="assistant_message"]') : focusedDraft
+    ? [...rootEl.querySelectorAll<HTMLTextAreaElement>("textarea[data-assistant-draft]")]
+        .find((element) => element.dataset.assistantDraft === focusedDraft)
+    : undefined;
+  if (editor && (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)) {
+    editor.focus({ preventScroll: true });
+    editor.setSelectionRange(focused.selectionStart, focused.selectionEnd, focused.selectionDirection);
+  }
+  if (consentFocused) $("#assistant-consent")?.focus({ preventScroll: true });
+  if (bodyEl) {
+    bodyEl.scrollTop = focusedDraft && editor ? oldScrollTop ?? 0 : bodyEl.scrollHeight;
+  }
+}
+
+function setAssistantOpen(open: boolean) {
+  syncAssistantSession();
+  assistantState.isOpen = open;
+  renderAssistant();
+  $(open ? '#assistant-form [name="assistant_message"]' : '[data-action="assistant-toggle"]')?.focus({ preventScroll: true });
+}
+function publicLandingHandlers() {
+  return {
+    onAuth: (mode: "login" | "register") => navigateToPublic("auth", mode),
+    onListings: () => navigate("listings"),
+    onPrivacy: () => navigateToPublic("privacy"),
+    onHome: () => navigateToPublic("landing"),
+  };
+}
+
+function render() {
+  if (
+    (!S.me && !isPublicListingPage(S.page)) ||
+    (S.publicView === "auth" && S.loginMode === "reset")
+  ) {
+    if (S.publicView === "auth") {
+      cleanupLandingEffects();
+      root.innerHTML = auth();
+    } else if (S.publicView === "privacy") {
+      root.innerHTML = renderPrivacyPage();
+      bindLandingBehaviors(root, publicLandingHandlers());
+    } else {
+      root.innerHTML = renderLandingPage();
+      bindLandingBehaviors(root, publicLandingHandlers());
+    }
+    renderAssistant();
+    return;
+  }
+  cleanupLandingEffects();
+  let content = "";
+  switch (S.page) {
+    case "listings":
+      content = listingsPage();
+      break;
+    case "listing-detail":
+      content = listingDetailPage();
+      break;
+    case "my-listing":
+      content = myListingPage();
+      break;
+    case "home":
+      content = homePage();
+      break;
+    case "setup":
+      content = setupPage();
+      break;
+    case "discover":
+      content = discoverPage();
+      break;
+    case "saved":
+      content = savedPage();
+      break;
+    case "inbox":
+      content = inboxPage();
+      break;
+    case "chat":
+      content = chatPage();
+      break;
+    case "house":
+      content = housePage();
+      break;
+    case "house-detail":
+      content = houseDetailPage();
+      break;
+    case "referral":
+      content = referralPage();
+      break;
+    case "plans":
+      content = plansPage();
+      break;
+    case "support":
+      content = supportPage();
+      break;
+    case "ticket":
+      content = ticketPage();
+      break;
+    case "profile":
+      content = profilePage();
+      break;
+    case "settings":
+      content = settingsPage();
+      break;
+    case "admin":
+      content = adminPage();
+      break;
+    default:
+      content = homePage();
+  }
+  root.innerHTML = S.me ? chrome(content) : publicListingsShell(content);
+  if (S.page === "chat") {
+    let scroll = $("#chat-area");
+    if (scroll) scroll.scrollTop = scroll.scrollHeight;
+  }
+  renderAssistant();
+}
+async function refreshMe() {
+  S.me = await api<ApiResponses["/me"]>("/me");
+  syncAssistantSession();
+  S.profileDraft = structuredClone(S.me.profile);
+  S.lifestyleDraft = { ...S.me.lifestyle_answers };
+  if (!S.me.profile.profile_complete) {
+    S.profileDraft.active = false;
+    S.profileDraft.age = 0;
+    for (const { k } of traits) {
+      S.profileDraft.habits[k] = 0;
+      S.profileDraft.tolerances[k] = [0, 0];
+      S.profileDraft.weights[k] = 3;
+    }
+  }
+}
+async function loadDiscover() {
+  if (!S.me?.profile?.profile_complete) return;
+  const owner = S.me.user.id;
+  const request = ++discoverRequest;
+  const filters = new URLSearchParams({ area: S.area, q: S.search, hometown: S.hometownFilter, show_ineligible: String(S.showOther), verified: String(S.verifiedOnly), sort: S.discoverSort });
+  if (S.maxBudget) filters.set("max_budget", String(S.maxBudget));
+  const result = await api<ApiResponses["/discover"]>(`/discover?${filters}`);
+  if (S.me?.user.id !== owner || discoverRequest !== request) return;
+  S.discover = result;
+  if (S.page === "discover") {
+    const visible = new Set(result.profiles.map((p) => p.id));
+    for (const id of S.compareIds) if (!visible.has(id)) S.compareIds.delete(id);
+  }
+}
+
+async function refreshActivity() {
+  const owner = S.me?.user.id;
+  if (!owner) return;
+  try {
+    const activity = await api<ApiResponses["/activity"]>("/activity");
+    if (S.me?.user.id !== owner) return;
+    S.activity = activity;
+    const total = activity.incoming + activity.unread + activity.meetings;
+    document
+      .querySelectorAll<HTMLElement>("[data-activity-count]")
+      .forEach((badge) => {
+        badge.hidden = total === 0;
+        badge.textContent = total > 99 ? "99+" : String(total);
+      });
+  } catch {
+    // Keep the previous count until the connection is available again.
+  }
+}
+
+async function loadChat(id: string) {
+  const owner = S.me?.user.id;
+  const [chat, sim, agreement] = await Promise.all([
+    api<ApiResponses["/messages"]>(`/invites/${id}/messages`),
+    api<SimulationState>(`/invites/${id}/simulation`).catch((): SimulationState | null => null),
+    api<AgreementState>(`/invites/${id}/agreement`).catch((): AgreementState | null => null),
+  ]);
+  if (S.me?.user.id !== owner || S.page !== "chat" || S.chatId !== id) return;
+  const last = chat.messages.at(-1)?.id;
+  const seen = S.chat?.messages.at(-1)?.id;
+  S.chat = chat;
+  if (sim) S.simulation = sim;
+  if (agreement) S.agreement = agreement;
+  if (last && last !== seen && !document.hidden) {
+    try {
+      await send(`/invites/${id}/read`, { message_id: last }, "PUT");
+    } catch {
+      // A read marker failure should not hide the conversation.
+    }
+  }
+  void refreshActivity();
+}
+
+async function loadPage(page: Page) {
+  try {
+    if (isPublicListingPage(page) || page === "my-listing") {
+      await loadListingPage(page);
+      return;
+    }
+    if (page === "discover") await loadDiscover();
+    if (page === "home" && S.me?.profile.profile_complete) {
+      const owner = S.me.user.id;
+      const [results, listingRes] = await Promise.all([
+        api<ApiResponses["/discover"]>("/discover"),
+        api<{ listings: RoomListing[] }>("/listings?offset=0").catch((): null => null),
+        refreshActivity(),
+      ]);
+      if (S.me?.user.id !== owner) return;
+      S.recommendations = results;
+      S.homeListings = listingRes?.listings ?? null;
+    }
+    if (page === "saved" && S.me?.profile.profile_complete)
+      S.savedProfiles = await api<ApiResponses["/discover"]>(
+        "/discover?saved=true",
+      );
+    if (page === "inbox") {
+      S.invites = await api<ApiResponses["/invites"]>("/invites");
+      void refreshActivity();
+    }
+    if (page === "house")
+      S.houses = (await api<ApiResponses["/households"]>("/households")).houses;
+    if (page === "house-detail" && S.houseId)
+      S.house = await api<ApiResponses["/household"]>(
+        "/households/" + encodeURIComponent(S.houseId),
+      );
+    if (page === "referral")
+      S.referrals = await api<ApiResponses["/referrals"]>("/referrals");
+    if (page === "plans") S.plans = await api<ApiResponses["/plans"]>("/plans");
+    if (page === "support")
+      S.support = await api<ApiResponses["/support"]>("/support");
+    if (page === "ticket" && S.ticketId)
+      S.ticket = await api<ApiResponses["/ticket"]>("/support/" + S.ticketId);
+    if (page === "profile") {
+      const owner = S.me?.user.id;
+      const verification = await api<ApiResponses["/student-verification"]>(
+        "/student-verification",
+      );
+      if (owner && S.me?.user.id === owner) {
+        S.verification = verification;
+        const panel = $("#student-verification");
+        if (S.page === "profile" && panel)
+          panel.outerHTML = studentVerificationPanel();
+      }
+      return;
+    }
+    if (page === "admin" && S.me?.user?.is_admin) {
+      const owner = S.me.user.id;
+      const filter = S.adminUserFilter;
+      const [overview, verification, users, feedbackStats] = await Promise.all([
+        api<ApiResponses["/admin/overview"]>("/admin/overview"),
+        api<ApiResponses["/admin/student-verifications"]>(
+          "/admin/student-verifications",
+        ),
+        fetchAdminUsers(filter),
+        api<ApiResponses["/admin/invite-feedback-stats"]>(
+          "/admin/invite-feedback-stats",
+        ),
+      ]);
+      if (S.me?.user.id !== owner || S.page !== "admin") return;
+      S.admin = overview;
+      S.verificationQueue = verification;
+      if (S.adminUserFilter === filter) S.adminUsers = users;
+      S.inviteFeedbackStats = feedbackStats;
+    }
+    if (page === "chat" && S.chatId) await loadChat(S.chatId);
+    if (S.page !== page) return;
+    render();
+  } catch (e) {
+    notify(e.message, true);
+  }
+}
+
+let listingRequest = 0;
+async function loadListingPage(page: Page) {
+  const request = ++listingRequest;
+  const current = () => request === listingRequest && page === S.page;
+  S.listingLoading = true;
+  S.listingError = "";
+  if (page === "listing-detail") S.listingDetail = null;
+  render();
+  try {
+    if (page === "listings") {
+      const { kind, q, max_price, offset } = S.listingFilters;
+      const params = new URLSearchParams({ kind, q, offset: String(offset) });
+      if (max_price) params.set("max_price", max_price);
+      const result = await api<NonNullable<ViewState["listingResults"]>>(`/listings?${params}`);
+      if (current()) S.listingResults = result;
+    } else {
+      const mine = S.me ? api<{ listing: RoomListing | null }>("/listings/mine") : Promise.resolve({ listing: null });
+      const [owner, detail] = await Promise.all([
+        mine,
+        page === "listing-detail" ? api<{ listing: RoomListing }>(`/listings/${encodeURIComponent(S.listingId)}`) : null,
+      ]);
+      if (current()) {
+        S.myListing = owner.listing;
+        S.listingDetail = detail?.listing ?? null;
+      }
+    }
+  } catch (error) {
+    if (current()) S.listingError = error instanceof Error ? error.message : "Vui lòng thử lại.";
+  } finally {
+    if (current()) {
+      S.listingLoading = false;
+      render();
+    }
+  }
+}
+
+function fetchAdminUsers(filter: ViewState["adminUserFilter"]) {
+  return api<ApiResponses["/admin/users"]>(
+    `/admin/users?${new URLSearchParams({
+      q: filter.q,
+      status: filter.status,
+      page: String(filter.page),
+    })}`,
+  );
+}
+
+async function filterAdminUsers(filter: ViewState["adminUserFilter"]) {
+  const owner = S.me?.user.id;
+  S.adminUserFilter = filter;
+  const result = await fetchAdminUsers(filter);
+  if (
+    S.me?.user.id !== owner ||
+    S.page !== "admin" ||
+    S.adminUserFilter !== filter
+  )
+    return;
+  S.adminUsers = result;
+  render();
+}
+
+function resetAdmin() {
+  S.admin = null;
+  S.adminUsers = null;
+  S.verificationQueue = null;
+  S.adminSection = "users";
+  S.adminUserFilter = { q: "", status: "all", page: 1 };
+}
+async function navigate(page: Page) {
+  if (page === "chat" || page === "house-detail") {
+    S.page = page;
+    render();
+    await loadPage(page);
+  } else return setPage(page);
+}
+async function perform(action: string, el: HTMLElement) {
+  const id = el.dataset.id,
+    kind = el.dataset.status;
+  try {
+    if (action === "assistant-toggle") {
+      setAssistantOpen(true);
+      return;
+    }
+    if (action === "assistant-close") {
+      setAssistantOpen(false);
+      return;
+    }
+    if (action === "assistant-chip") {
+      const prompt = el.dataset.prompt;
+      if (prompt) void sendAssistantMessage(prompt);
+      return;
+    }
+    if (action === "assistant-open-listing" && id) {
+      syncAssistantSession();
+      const draft = assistantState.messages.find((message) => message.id === id)?.listingDraft;
+      if (!draft || !S.me) return;
+      assistantState.listingEditor = draft;
+      assistantState.isOpen = false;
+      return navigate("my-listing");
+    }
+    if (action === "assistant-discard-listing") {
+      const editor = assistantState.listingEditor;
+      if (!editor) return;
+      const message = assistantState.messages.find((message) => message.listingDraft === editor);
+      if (message) {
+        message.listingDraft = undefined;
+        message.text = "Đã bỏ bản nháp tin ở ghép.";
+      }
+      assistantState.listingEditor = undefined;
+      render();
+      return;
+    }
+    if (action === "go-landing") {
+      return navigateToPublic("landing");
+    }
+    if (action === "go-register") {
+      S.listingReturn = S.page === "listing-detail" ? S.listingId : "all";
+      return navigateToPublic("auth", "register");
+    }
+    if (action === "assistant-go-login") {
+      assistantState.isOpen = false;
+      renderAssistant();
+      return navigateToPublic("auth", "login");
+    }
+    if (action === "assistant-save-card" || action === "assistant-invite-card") {
+      const { idx, searchToken } = el.dataset;
+      const command = action === "assistant-save-card" ? "Lưu" : "Gửi lời mời cho";
+      if (idx && searchToken) void sendAssistantMessage(`${command} người thứ ${idx}`, { searchToken });
+      return;
+    }
+    if (action === "assistant-compose-message" && id) {
+      syncAssistantSession();
+      assistantState.isOpen = true;
+      void sendAssistantMessage(el.dataset.prompt || "Soạn tin nhắn", { inviteId: id });
+      return;
+    }
+    if (action === "assistant-confirm-action") {
+      const msgId = el.dataset.msgId;
+      if (msgId) void confirmAssistantAction(msgId);
+      return;
+    }
+    if (action === "assistant-cancel-action") {
+      const msgId = el.dataset.msgId;
+      if (msgId) {
+        const msg = assistantState.messages.find((m) => m.id === msgId);
+        if (msg && !msg.confirmed) {
+          msg.text = msg.messageDraft ? "Đã bỏ bản nháp tin nhắn." : "Đã hủy yêu cầu gửi lời mời.";
+          msg.preview = undefined;
+          msg.messageDraft = undefined;
+          renderAssistant();
+        }
+      }
+      return;
+    }
+
+    if (action === "extract-profile") {
+      // Trang Hồ sơ của tôi: giữ lại những gì người dùng vừa gõ trước khi render lại.
+      if (S.page === "profile") copyProfileDraftFromForm();
+      const textEl = $<HTMLTextAreaElement>("#ai-extract-text");
+      const consentEl = $<HTMLInputElement>("#ai-extract-consent");
+      const textVal = (textEl?.value ?? S.aiExtractText).trim();
+      const consentVal = consentEl ? consentEl.checked : S.aiExtractConsent;
+
+      S.aiExtractText = textEl?.value ?? S.aiExtractText;
+      S.aiExtractConsent = consentVal;
+
+      if (textVal.length < 10 || textVal.length > 1500) {
+        S.aiExtractError = "Đoạn văn cần từ 10 đến 1500 ký tự.";
+        render();
+        return;
+      }
+      if (!consentVal) {
+        S.aiExtractError = "Vui lòng xác nhận đồng ý gửi đoạn văn đã ẩn thông tin cá nhân.";
+        render();
+        return;
+      }
+
+      S.aiExtractLoading = true;
+      S.aiExtractError = "";
+      render();
+
+      try {
+        const res = await api<ExtractedProfileResponse>("/ai/extract-profile", {
+          method: "POST",
+          body: JSON.stringify({ text: textVal, consent: true }),
+        });
+
+        S.aiExtracted = res;
+        S.aiExtractRemoved = res.removed || [];
+        S.aiExtractSource = res.source;
+
+        if (!S.profileDraft && S.me) {
+          S.profileDraft = structuredClone(S.me.profile);
+        }
+
+        if (S.profileDraft) {
+          const d = res.draft;
+          if (d.area != null) S.profileDraft.area = d.area;
+          if (d.budget_min != null) S.profileDraft.budget_min = d.budget_min;
+          if (d.budget_max != null) S.profileDraft.budget_max = d.budget_max;
+          if (d.move_days != null) S.profileDraft.move_days = d.move_days;
+          if (d.smoking != null) S.profileDraft.smoking = d.smoking;
+          if (d.no_smoking != null) S.profileDraft.no_smoking = d.no_smoking;
+          if (d.pets != null) S.profileDraft.pets = d.pets;
+          if (d.no_pets != null) S.profileDraft.no_pets = d.no_pets;
+
+          if (d.habits) {
+            for (const { k } of traits) {
+              if (d.habits[k] != null) {
+                S.profileDraft.habits[k] = d.habits[k]!;
+              }
+            }
+          }
+
+          if (d.tolerances) {
+            for (const { k } of traits) {
+              if (d.tolerances[k] != null) {
+                S.profileDraft.tolerances[k] = d.tolerances[k]!;
+              }
+            }
+          }
+        }
+
+        notify("Đã điền thông tin vào hồ sơ. Vui lòng kiểm tra lại và bấm Lưu.");
+      } catch (err: any) {
+        S.aiExtractError = err?.message || "Không thể phân tích đoạn văn.";
+      } finally {
+        S.aiExtractLoading = false;
+        render();
+      }
+      return;
+    }
+    if (action === "clear-ai-extract") {
+      S.aiExtracted = null;
+      S.aiExtractRemoved = [];
+      S.aiExtractError = "";
+      S.aiExtractSource = null;
+      render();
+      return;
+    }
+
+    if (action === "menu") {
+      const setup = $<HTMLFormElement>("#setup-form");
+      if (setup) copySetupFields(formValues(setup));
+      else if (S.page === "profile") copyProfileDraftFromForm();
+      S.mobile = !S.mobile;
+      render();
+      return;
+    }
+    if (action === "close-mobile-menu") {
+      const setup = $<HTMLFormElement>("#setup-form");
+      if (setup) copySetupFields(formValues(setup));
+      else if (S.page === "profile") copyProfileDraftFromForm();
+      S.mobile = false;
+      render();
+      return;
+    }
+    if (action === "switch-profile-tab") {
+      const tab = el.dataset.tab as ViewState["profileTab"] | undefined;
+      if (!tab || !["basics", "habits", "lifestyle", "verification"].includes(tab)) return;
+      copyProfileDraftFromForm();
+      S.profileTab = tab;
+      render();
+      if (tab === "verification" && !S.verification) void loadPage("profile");
+      return;
+    }
+    if (action === "view-listing" && id) {
+      S.listingId = id;
+      return navigate("listing-detail");
+    }
+    if (action === "listing-auth" || (action === "manage-listing" && !S.me)) {
+      S.listingReturn = action === "manage-listing" ? "manage" : S.page === "listing-detail" ? S.listingId : "all";
+      return navigateToPublic("auth", "login");
+    }
+    if (action === "manage-listing") return navigate("my-listing");
+    if (action === "setup-listing") {
+      S.listingReturn = "manage";
+      return navigate("setup");
+    }
+    if (action === "report-listing" && S.listingId) {
+      S.dialog = { type: "report-listing", id: S.listingId };
+      render();
+      return;
+    }
+    if (action === "reload-listings") return loadListingPage(S.page);
+    if (action === "listing-page") {
+      S.listingFilters.offset = Math.max(0, S.listingFilters.offset + Number(id) * 24);
+      window.scrollTo({ top: 0, behavior: "instant" });
+      return loadListingPage("listings");
+    }
+    if (action === "share-listing" && S.listingId) {
+      await navigator.clipboard.writeText(new URL(listingLink(S.listingId), location.origin).href);
+      notify("Đã sao chép link tin.");
+      return;
+    }
+    if (action === "close-listing") {
+      if (!confirm("Đóng tin ở ghép này?")) return;
+      await api("/listings/mine", { method: "DELETE" });
+      notify("Đã đóng tin.");
+      return loadListingPage("my-listing");
+    }
+    if (action === "invite-listing" && S.listingId && S.me) {
+      if (!S.me.profile.profile_complete) {
+        S.listingReturn = S.listingId;
+        return navigate("setup");
+      }
+      if (!confirm("Gửi lời mời cho người đăng tin? Hai bạn có thể nhắn tin khi họ đồng ý.")) return;
+      await send(`/listings/${encodeURIComponent(S.listingId)}/invite`);
+      await refreshMe();
+      notify("Đã gửi lời mời ở ghép.");
+      return navigate("inbox");
+    }
+    if (action === "auth-mode") {
+      const nextMode = el.dataset.value;
+      S.publicView = "auth";
+      S.loginMode =
+        nextMode === "register" || nextMode === "forgot" || nextMode === "reset"
+          ? nextMode
+          : "login";
+      if (S.loginMode !== "forgot") {
+        S.forgotNotice = "";
+        S.forgotDelivery = "";
+      }
+      if (S.loginMode !== "reset") {
+        S.resetStatusMessage = "";
+        S.resetStatusError = false;
+      }
+      if (S.loginMode !== "login") S.authNotice = "";
+      const url = new URL(location.href);
+      url.pathname = "/";
+      url.searchParams.delete("tin");
+      url.searchParams.delete("quyen-rieng-tu");
+      url.searchParams.delete("token");
+      url.searchParams.delete("reset_token");
+      if (S.loginMode === "register") {
+        url.searchParams.set("register", "1");
+        url.searchParams.delete("auth");
+      } else {
+        url.searchParams.set("auth", S.loginMode);
+        url.searchParams.delete("register");
+      }
+      history.replaceState(null, "", url);
+      render();
+      return;
+    }
+    if (action === "clear-reset-token") {
+      S.resetToken = "";
+      S.resetStatusMessage = "";
+      S.resetStatusError = false;
+      render();
+      return;
+    }
+    if (action === "auth-google") {
+      const form = $<HTMLFormElement>("#auth-form");
+      if (!form || !S.googleEnabled) return;
+      const data = formValues(form);
+      const googleMode = S.loginMode === "register" ? "register" : "login";
+      if (googleMode === "register" && !data.adult) {
+        form.querySelector<HTMLInputElement>("[name=adult]")?.reportValidity();
+        return;
+      }
+      return await startGoogle(googleMode, {
+        adult: Boolean(data.adult),
+        referral: data.referral || new URLSearchParams(location.search).get("ref") || "",
+      });
+    }
+    if (action === "link-google" && S.googleEnabled) {
+      S.dialog = { type: "link-google" };
+      render();
+      return;
+    }
+    if (action === "delete-google" && S.googleEnabled) return await startGoogle("delete");
+    if (action === "logout") {
+      await send("/logout");
+      S.me = null;
+      S.activity = null;
+      S.discover = null;
+      S.recommendations = null;
+      S.homeListings = null;
+      S.compareIds.clear();
+      S.chatDrafts.clear();
+      S.viewingQuestions.clear();
+      S.savedProfiles = null;
+      S.chat = null;
+      S.invites = null;
+      S.verification = null;
+      S.profileTab = "basics";
+      if (S.studentCardPreview) {
+        URL.revokeObjectURL(S.studentCardPreview);
+        S.studentCardPreview = null;
+      }
+      resetAdmin();
+      S.publicView = "auth";
+      S.loginMode = "login";
+      render();
+      notify("Đã đăng xuất.");
+      return;
+    }
+    if (action === "admin-section" && id && Object.hasOwn(adminSections, id)) {
+      S.adminSection = id as AdminSection;
+      render();
+      return;
+    }
+    if (action === "admin-refresh") {
+      await loadPage("admin");
+      return;
+    }
+    if (action === "admin-users-page") {
+      await filterAdminUsers({ ...S.adminUserFilter, page: Number(id) });
+      return;
+    }
+    if (action === "go-admin") return navigate("admin");
+    if (action === "remove-student-verification") {
+      if (!id || !confirm("Bạn muốn gỡ yêu cầu hoặc trạng thái xác minh này?"))
+        return;
+      await api(`/student-verification/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      await loadPage("profile");
+      notify("Đã gỡ yêu cầu hoặc trạng thái xác minh.");
+      return;
+    }
+    if (action === "review-student-verification") {
+      if (
+        !id ||
+        !confirm(
+          kind === "approve"
+            ? "Bạn đã đối chiếu thông tin cần thiết trên giấy tờ và kiểm tra phần cần che?"
+            : "Yêu cầu người dùng gửi lại ảnh giấy tờ?",
+        )
+      )
+        return;
+      await send(
+        `/admin/student-verifications/${encodeURIComponent(id)}/review`,
+        { action: kind },
+      );
+      await loadPage("admin");
+      notify(
+        kind === "approve"
+          ? "Đã duyệt giấy tờ xác minh."
+          : "Đã yêu cầu gửi lại ảnh.",
+      );
+      return;
+    }
+    if (action === "close-dialog") {
+      closeDialog();
+      return;
+    }
+    if (action === "open-ai") {
+      if (!kind || !Object.hasOwn(assistanceTitles, kind)) return;
+      const task = kind as AssistanceTask;
+      if (task === "bio") {
+        const setup = $<HTMLFormElement>("#setup-form");
+        if (setup) copySetupFields(formValues(setup));
+        else copyProfileDraftFromForm();
+      }
+      S.dialog = {
+        type: "ai",
+        id,
+        ai: { task, pending: false, result: task === "questions" && id ? S.viewingQuestions.get(id) : undefined },
+      };
+      render();
+      return;
+    }
+    if (action === "generate-ai") {
+      const dialog = S.dialog;
+      const ai = dialog?.ai;
+      if (!ai || ai.pending) return;
+      ai.pending = true;
+      ai.error = undefined;
+      render();
+      const draft = S.profileDraft;
+      const input =
+        ai.task === "bio"
+          ? {
+              habits: draft?.habits,
+              budget_min: draft?.budget_min,
+              budget_max: draft?.budget_max,
+              move_days: draft?.move_days,
+            }
+          : ai.task === "match"
+            ? { profile_id: dialog.id }
+            : { invite_id: dialog.id };
+      try {
+        ai.result = await send<NonNullable<AiDraft["result"]>>(
+          `/ai/${ai.task}`,
+          { ...input, consent: true },
+        );
+        if (S.dialog === dialog && ai.task === "questions" && dialog.id)
+          S.viewingQuestions.set(dialog.id, ai.result);
+      } catch (error) {
+        ai.error =
+          error instanceof Error ? error.message : "Chưa tạo được gợi ý.";
+      } finally {
+        ai.pending = false;
+        if (S.dialog === dialog) render();
+      }
+      return;
+    }
+    if (action === "use-ai") {
+      const ai = S.dialog?.ai;
+      if (!ai?.result || ai.pending) return;
+      if (ai.task === "bio" && S.profileDraft) {
+        if (
+          S.profileDraft.bio.trim() &&
+          !confirm("Thay lời giới thiệu đang soạn bằng gợi ý này?")
+        )
+          return;
+        S.profileDraft.bio = ai.result.text;
+        closeDialog();
+        $<HTMLTextAreaElement>('#profile-form [name="bio"], #setup-form [name="bio"]')?.focus();
+      } else if (ai.task === "starter") {
+        if (
+          S.chatDrafts.get(S.chatId)?.trim() &&
+          !confirm("Thay tin nhắn đang soạn bằng gợi ý này?")
+        )
+          return;
+        closeDialog(ai.result.text);
+      }
+      return;
+    }
+    if (action === "copy-ai-questions" && S.dialog?.ai?.task === "questions" && S.dialog.ai.result) {
+      await navigator.clipboard.writeText(S.dialog.ai.result.text);
+      notify("Đã sao chép danh sách câu hỏi.");
+      return;
+    }
+    if (action === "overlay-close") {
+      closeDialog();
+      return;
+    }
+    if (action === "go-profile") return navigate(S.me.profile.profile_complete ? "profile" : "setup");
+    if (action === "accept-all-habits") {
+      const key = traits.find(({ k }) => k === id)?.k;
+      if (!key || !S.profileDraft) return;
+      S.profileDraft.tolerances[key] = [1, 5];
+      const group = el.closest("fieldset, .habit-topic-card");
+      group?.querySelectorAll<HTMLSelectElement>("select[data-range]").forEach((select) => {
+        select.value = select.dataset.side === "0" ? "1" : "5";
+      });
+      syncProfileProgressUi();
+      return;
+    }
+    if (action === "go-discover") return navigate("discover");
+    if (action === "go-saved") return navigate("saved");
+    if (action === "setup-back" && S.setupStep > 0 && !S.busy) {
+      const setup = $<HTMLFormElement>("#setup-form");
+      if (setup) copySetupFields(formValues(setup));
+      return changeSetupStep(S.setupStep - 1);
+    }
+    if (action === "show-other-profiles") {
+      S.showOther = true;
+      S.area = "";
+      S.search = "";
+      S.hometownFilter = "";
+      S.maxBudget = 0;
+      S.verifiedOnly = false;
+      S.discover = null;
+      return navigate("discover");
+    }
+    if (action === "toggle-comparison" && id && currentProfiles().some((p) => p.id === id)) {
+      if (!S.compareIds.delete(id)) {
+        if (S.compareIds.size >= 3) return notify("Bạn có thể so sánh tối đa 3 hồ sơ.");
+        S.compareIds.add(id);
+      }
+      render();
+      document.querySelectorAll<HTMLButtonElement>('[data-action="toggle-comparison"]')
+        .forEach((control) => { if (control.dataset.id === id) control.focus(); });
+      return;
+    }
+    if (action === "clear-comparison") {
+      S.compareIds.clear();
+      render();
+      return;
+    }
+    if (action === "open-comparison" && selectedProfiles().length >= 2) {
+      S.dialog = { type: "comparison" };
+      render();
+      $("#comparison-title")?.focus();
+      return;
+    }
+    if (action === "save-profile" || action === "unsave-profile") {
+      if (!id) return;
+      const save = action === "save-profile";
+      await api("/saved-profiles/" + encodeURIComponent(id), {
+        method: save ? "PUT" : "DELETE",
+      });
+      for (const result of [S.discover, S.savedProfiles, S.recommendations]) {
+        const profile = result?.profiles.find((p) => p.id === id);
+        if (profile) profile.saved = save;
+      }
+      if (!save && S.savedProfiles) {
+        S.savedProfiles.profiles = S.savedProfiles.profiles.filter(
+          (p) => p.id !== id,
+        );
+        S.savedProfiles.total = S.savedProfiles.profiles.length;
+        if (S.page === "saved") S.compareIds.delete(id);
+      }
+      render();
+      notify(save ? "Đã lưu hồ sơ." : "Đã bỏ lưu hồ sơ.");
+      return;
+    }
+    if (action === "inbox-filter") {
+      if (kind !== "all" && kind !== "attention" && kind !== "accepted") return;
+      S.inboxFilter = kind;
+      render();
+      return;
+    }
+    if (action === "propose-meeting") {
+      S.dialog = { type: "meeting", id: S.chatId };
+      render();
+      return;
+    }
+    if (action === "respond-meeting") {
+      if (!S.chatId || !id) return;
+      if (kind === "cancelled" && !confirm("Hủy lịch hẹn này?")) return;
+      await send(`/invites/${S.chatId}/meetings/${id}`, { status: kind });
+      await loadPage("chat");
+      notify("Đã cập nhật lịch hẹn.");
+      return;
+    }
+    if (action === "go-inbox") return navigate("inbox");
+    if (action === "go-activity") {
+      S.inboxFilter = "attention";
+      return navigate("inbox");
+    }
+    if (action === "chat-starter") {
+      const input = $<HTMLInputElement>('#chat-form input[name="body"]');
+      const starter = conversationStarters[Number(id)];
+      if (input && starter) {
+        if (!input.value.trim() && !input.readOnly && S.chatId) {
+          input.value = starter.text;
+          S.chatDrafts.set(S.chatId, starter.text);
+        }
+        input.focus();
+      }
+      return;
+    }
+    if (action === "go-house") return navigate("house");
+    if (action === "go-support") return navigate("support");
+    if (action === "create-ticket") {
+      S.dialog = { type: "ticket" };
+      render();
+      return;
+    }
+    if (action === "view-ticket") {
+      S.ticket = null;
+      S.ticketId = id;
+      return navigate("ticket");
+    }
+    if (action === "admin-open-ticket") {
+      S.ticket = null;
+      S.ticketId = id;
+      return navigate("ticket");
+    }
+    if (action === "admin-close-ticket") {
+      if (!confirm("Đánh dấu yêu cầu hỗ trợ đã hoàn tất?")) return;
+      await send("/admin/support/" + id + "/close");
+      await loadPage("ticket");
+      notify("Đã đóng yêu cầu hỗ trợ.");
+      return;
+    }
+    if (action === "renew") {
+      await send("/renew");
+      await refreshMe();
+      render();
+      notify("Hồ sơ được xác nhận còn đang tìm trong 72 giờ tiếp theo.");
+      return;
+    }
+    if (action === "view-person") {
+      S.dialog = { type: "person", id };
+      render();
+      return;
+    }
+    if (action === "send-invite") {
+      if (
+        !confirm(
+          "Gửi lời mời kết nối đến người này? Chỉ có thể trò chuyện sau khi họ đồng ý.",
+        )
+      )
+        return;
+      await send("/invites", { to_id: id });
+      S.dialog = null;
+      await refreshMe();
+      notify("Đã gửi lời mời. Đang chờ đối phương đồng ý.");
+      return navigate("inbox");
+    }
+    if (action === "reset-filters") {
+      S.area = "";
+      S.search = "";
+      S.hometownFilter = "";
+      S.maxBudget = 0;
+      S.showOther = false;
+      S.verifiedOnly = false;
+      S.discoverSort = "match";
+      await loadDiscover();
+      render();
+      return;
+    }
+    if (action === "respond") {
+      if (kind === "declined") {
+        S.dialog = { type: "decline-invite", id, reasons: [] };
+        render();
+        return;
+      }
+      await send(`/invites/${id}/respond`, { status: kind });
+      await refreshMe();
+      await loadPage("inbox");
+      notify(
+        kind === "accepted"
+          ? "Đã chấp nhận lời mời."
+          : "Đã cập nhật trạng thái lời mời.",
+      );
+      return;
+    }
+    if (action === "toggle-decline-reason") {
+      if (S.dialog?.type === "decline-invite") {
+        const code = el.dataset.code || el.getAttribute("data-code");
+        if (code) {
+          const list = S.dialog.reasons || [];
+          const idx = list.indexOf(code);
+          if (idx >= 0) {
+            list.splice(idx, 1);
+          } else {
+            if (list.length >= 4) {
+              notify("Chỉ được chọn tối đa 4 lý do.");
+              return;
+            }
+            list.push(code);
+          }
+          S.dialog.reasons = list;
+          render();
+        }
+      }
+      return;
+    }
+    if (action === "skip-decline-invite") {
+      await send(`/invites/${id}/respond`, { status: "declined" });
+      S.dialog = null;
+      await refreshMe();
+      await loadPage("inbox");
+      notify("Đã từ chối lời mời.");
+      return;
+    }
+    if (action === "submit-decline-invite") {
+      const reasons = S.dialog?.reasons || [];
+      const payload: { status: string; reasons?: string[] } = {
+        status: "declined",
+      };
+      if (reasons.length > 0) payload.reasons = reasons;
+      await send(`/invites/${id}/respond`, payload);
+      S.dialog = null;
+      await refreshMe();
+      await loadPage("inbox");
+      notify("Đã từ chối lời mời.");
+      return;
+    }
+    if (action === "open-chat") {
+      S.chatId = id;
+      S.chat = null;
+      S.simulation = null;
+      S.simDraftAnswers = {};
+      S.simDraftNotes = {};
+      return navigate("chat");
+    }
+    if (action === "start-sim" || action === "redo-sim") {
+      if (!S.chatId || S.simStarting) return;
+      S.simStarting = true;
+      render();
+      try {
+        const state = await send<SimulationState>(`/invites/${S.chatId}/simulation`, {});
+        S.simulation = state;
+        S.simDraftAnswers = {};
+        S.simDraftNotes = {};
+        notify(action === "redo-sim" ? "Đã làm lại mô phỏng!" : "Đã bắt đầu mô phỏng tình huống!", false);
+      } catch (e: any) {
+        notify(e.message, true);
+      } finally {
+        S.simStarting = false;
+        render();
+      }
+      return;
+    }
+    if (action === "sim-select") {
+      const q = Number(el.dataset.q);
+      const opt = Number(el.dataset.opt);
+      if (!isNaN(q) && !isNaN(opt)) {
+        S.simDraftAnswers[q] = opt;
+        render();
+      }
+      return;
+    }
+    if (action === "submit-sim") {
+      if (!S.chatId || S.simSubmitting || !S.simulation?.simulation) return;
+      const items = S.simulation.simulation.items;
+      const answers = items.map((_, idx) => ({
+        option_idx: S.simDraftAnswers[idx],
+        note: S.simDraftNotes[idx] || "",
+      }));
+      if (answers.some((a) => a.option_idx === undefined || isNaN(a.option_idx))) {
+        notify("Vui lòng chọn phương án cho cả 3 tình huống trước khi nộp.", true);
+        return;
+      }
+      S.simSubmitting = true;
+      render();
+      try {
+        const updated = await send<SimulationState>(`/invites/${S.chatId}/simulation/answer`, { answers });
+        S.simulation = updated;
+        notify(
+          updated.simulation?.status === "completed"
+            ? "Đã hoàn tất đối chiếu và hòa giải AI!"
+            : "Đã nộp câu trả lời thành công!",
+          false,
+        );
+      } catch (e: any) {
+        notify(e.message, true);
+      } finally {
+        S.simSubmitting = false;
+        render();
+      }
+      return;
+    }
+    if (action === "scroll-to-sim") {
+      document.getElementById("simulation-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (action === "send-sim-to-chat") {
+      const res = S.simulation?.simulation?.result;
+      if (!S.chatId || !res || S.sendingChats.has(S.chatId)) return;
+      const parts: string[] = ["🎭 Tóm tắt kết quả Thử sống chung trước:"];
+      if (res.agreed.length) {
+        parts.push(`✓ Đồng thuận (${res.agreed.length}): ${res.agreed.join("; ")}`);
+      }
+      if (res.differences.length) {
+        parts.push(`⚡ Cần thống nhất (${res.differences.length}): ${res.differences.map((d) => d.topic).join(", ")}`);
+      }
+      if (res.compromises.length) {
+        parts.push(
+          `✦ Gợi ý dung hòa: ${res.compromises
+            .slice(0, 2)
+            .map((c) => `${c.topic} — ${c.proposal}`)
+            .join(" | ")}`,
+        );
+      }
+      const bodyText = parts.join("\n").slice(0, 1450);
+      S.sendingChats.add(S.chatId);
+      try {
+        await send(`/invites/${S.chatId}/messages`, { body: bodyText });
+        await loadPage("chat");
+        notify("Đã gửi tóm tắt kết quả thử sống chung vào đoạn chat!", false);
+      } catch (e: any) {
+        notify(e.message, true);
+      } finally {
+        S.sendingChats.delete(S.chatId);
+      }
+      return;
+    }
+    if (action === "refresh-sim") {
+      if (!S.chatId) return;
+      try {
+        const sim = await api<SimulationState>(`/invites/${S.chatId}/simulation`);
+        S.simulation = sim;
+        notify("Đã cập nhật trạng thái mới nhất.", false);
+        render();
+      } catch (e: any) {
+        notify(e.message, true);
+      }
+      return;
+    }
+    if (action === "generate-agreement") {
+      const inviteId = el.dataset.id || S.chatId;
+      if (!inviteId || S.agreementGenerating) return;
+      const hasSignatures = Boolean(
+        S.agreement?.doc &&
+        (S.agreement.is_effective || S.agreement.my_signature || S.agreement.other_signature),
+      );
+      if (
+        hasSignatures &&
+        !window.confirm(
+          "Thỏa thuận hiện tại đã có chữ ký. Tạo bản mới từ kết quả thử sống chung sẽ tăng phiên bản và cần hai bạn ký lại. Tiếp tục?",
+        )
+      ) {
+        return;
+      }
+      S.agreementGenerating = true;
+      render();
+      try {
+        const ag = await send<AgreementState>(`/invites/${inviteId}/agreement/generate`, {});
+        S.agreement = ag;
+        S.agreementEditingIdx = null;
+        S.agreementAdding = false;
+        notify("Đã soạn thảo thỏa thuận sống chung!", false);
+      } catch (e: any) {
+        notify(e.message, true);
+      } finally {
+        S.agreementGenerating = false;
+        render();
+      }
+      return;
+    }
+    if (action === "sign-agreement") {
+      const inviteId = S.chatId;
+      const ver = Number(el.dataset.version);
+      if (!inviteId || !ver || S.agreementSigning) return;
+      S.agreementSigning = true;
+      render();
+      try {
+        const ag = await send<AgreementState>(`/invites/${inviteId}/agreement/sign`, { version: ver });
+        S.agreement = ag;
+        notify("Bạn đã ký thỏa thuận thành công!", false);
+      } catch (e: any) {
+        notify(e.message, true);
+      } finally {
+        S.agreementSigning = false;
+        render();
+      }
+      return;
+    }
+    if (action === "edit-clause") {
+      const idx = Number(el.dataset.idx);
+      if (!isNaN(idx)) {
+        S.agreementEditingIdx = idx;
+        render();
+      }
+      return;
+    }
+    if (action === "cancel-edit-clause") {
+      S.agreementEditingIdx = null;
+      render();
+      return;
+    }
+    if (action === "save-clause") {
+      const idx = Number(el.dataset.idx);
+      if (isNaN(idx) || !S.agreement || !S.chatId) return;
+      const topicEl = document.getElementById("edit-clause-topic") as HTMLInputElement | null;
+      const clauseEl = document.getElementById("edit-clause-clause") as HTMLInputElement | null;
+      const detailEl = document.getElementById("edit-clause-detail") as HTMLTextAreaElement | null;
+      const topic = topicEl?.value.trim() || "";
+      const clause = clauseEl?.value.trim() || "";
+      const detail = detailEl?.value.trim() || "";
+      if (!topic || !clause || !detail) {
+        notify("Vui lòng điền đầy đủ chủ đề, tiêu đề và chi tiết điều khoản.", true);
+        return;
+      }
+      const updatedClauses = [...S.agreement.clauses];
+      updatedClauses[idx] = { topic, clause, detail, source: "user" };
+      try {
+        const ag = await send<AgreementState>(`/invites/${S.chatId}/agreement`, { clauses: updatedClauses }, "PUT");
+        S.agreement = ag;
+        S.agreementEditingIdx = null;
+        notify("Đã cập nhật điều khoản và tăng phiên bản mới!", false);
+        render();
+      } catch (e: any) {
+        notify(e.message, true);
+      }
+      return;
+    }
+    if (action === "delete-clause") {
+      const idx = Number(el.dataset.idx);
+      if (isNaN(idx) || !S.agreement || !S.chatId) return;
+      if (S.agreement.clauses.length <= 1) {
+        notify("Cần giữ ít nhất 1 điều khoản trong thỏa thuận.", true);
+        return;
+      }
+      if (!confirm("Bạn có chắc muốn xóa điều khoản này? Phiên bản thỏa thuận sẽ tăng lên và cần ký lại.")) return;
+      const updatedClauses = S.agreement.clauses.filter((_: AgreementClause, i: number) => i !== idx);
+      try {
+        const ag = await send<AgreementState>(`/invites/${S.chatId}/agreement`, { clauses: updatedClauses }, "PUT");
+        S.agreement = ag;
+        S.agreementEditingIdx = null;
+        notify("Đã xóa điều khoản!", false);
+        render();
+      } catch (e: any) {
+        notify(e.message, true);
+      }
+      return;
+    }
+    if (action === "add-clause-form") {
+      S.agreementAdding = true;
+      render();
+      return;
+    }
+    if (action === "cancel-add-clause") {
+      S.agreementAdding = false;
+      render();
+      return;
+    }
+    if (action === "save-new-clause") {
+      if (!S.agreement || !S.chatId) return;
+      const topicEl = document.getElementById("add-clause-topic") as HTMLInputElement | null;
+      const clauseEl = document.getElementById("add-clause-clause") as HTMLInputElement | null;
+      const detailEl = document.getElementById("add-clause-detail") as HTMLTextAreaElement | null;
+      const topic = topicEl?.value.trim() || "";
+      const clause = clauseEl?.value.trim() || "";
+      const detail = detailEl?.value.trim() || "";
+      if (!topic || !clause || !detail) {
+        notify("Vui lòng điền đầy đủ chủ đề, tiêu đề và chi tiết điều khoản.", true);
+        return;
+      }
+      const updatedClauses = [...S.agreement.clauses, { topic, clause, detail, source: "user" as const }];
+      try {
+        const ag = await send<AgreementState>(`/invites/${S.chatId}/agreement`, { clauses: updatedClauses }, "PUT");
+        S.agreement = ag;
+        S.agreementAdding = false;
+        notify("Đã thêm điều khoản mới!", false);
+        render();
+      } catch (e: any) {
+        notify(e.message, true);
+      }
+      return;
+    }
+    if (action === "print-agreement") {
+      if (!S.agreement || !S.me) return;
+      printAgreement(S.agreement, S.me.user.name);
+      return;
+    }
+    if (action === "new-house") {
+      S.dialog = { type: "confirm-house", id };
+      render();
+      return;
+    }
+    if (action === "confirm-new-house") {
+      let d = await send<{ id: string }>("/households", { invite_id: id });
+      S.dialog = null;
+      S.houseId = d.id;
+      return navigate("house-detail");
+    }
+    if (action === "view-house") {
+      S.houseId = id;
+      return navigate("house-detail");
+    }
+    if (action === "add-expense") {
+      S.dialog = { type: "expense" };
+      render();
+      return;
+    }
+    if (action === "delete-expense") {
+      if (!confirm("Xóa khoản chi này?")) return;
+      await api(`/households/${S.houseId}/expenses/${id}`, {
+        method: "DELETE",
+      });
+      await loadPage("house-detail");
+      notify("Đã xóa khoản chi.");
+      return;
+    }
+    if (action === "cancel-move-in") {
+      if (!confirm("Hủy xác nhận ngày chuyển vào của bạn?")) return;
+      await api(`/households/${S.houseId}/move-in`, { method: "DELETE" });
+      await loadPage("house-detail");
+      notify("Đã hủy xác nhận ngày chuyển vào.");
+      return;
+    }
+    if (action === "add-agreement") {
+      S.dialog = { type: "agreement" };
+      render();
+      return;
+    }
+    if (action === "archive-house") {
+      S.dialog = { type: "end-house" };
+      render();
+      return;
+    }
+    if (action === "confirm-end-house") {
+      await send(`/households/${S.houseId}/archive`);
+      S.dialog = null;
+      await refreshMe();
+      return navigate("house");
+    }
+    if (action === "copy-ref") {
+      await navigator.clipboard.writeText(S.referrals?.code || "");
+      notify("Đã sao chép mã giới thiệu.");
+      return;
+    }
+    if (action === "copy-link") {
+      await navigator.clipboard.writeText(
+        location.origin +
+          "/?ref=" +
+          encodeURIComponent(S.referrals?.code || ""),
+      );
+      notify("Đã sao chép liên kết mời.");
+      return;
+    }
+    if (action === "gift-credit") {
+      S.dialog = { type: "gift" };
+      render();
+      return;
+    }
+    if (action === "request-plan") {
+      if (!isPaidPlanId(id)) return;
+      S.dialog = { type: "plan", plan: id };
+      render();
+      return;
+    }
+    if (action === "report-user") {
+      S.dialog = { type: "report", id };
+      render();
+      return;
+    }
+    if (action === "block-user") {
+      if (
+        !confirm(
+          "Chặn tài khoản này? Tin nhắn mới, lời mời đang chờ và lịch hẹn sắp tới sẽ bị chặn hoặc hủy.",
+        )
+      )
+        return;
+      await send("/blocks", { user_id: id });
+      if (id) S.compareIds.delete(id);
+      S.dialog = null;
+      await loadPage(S.page);
+      notify("Đã chặn tài khoản.");
+      return;
+    }
+    if (action === "admin-ban" || action === "admin-unban") {
+      if (!id) return;
+      const banned = action === "admin-ban";
+      const message = banned
+        ? "Khóa tài khoản này? Hệ thống sẽ kết thúc các phiên đăng nhập và ẩn hồ sơ."
+        : "Mở khóa tài khoản này? Người dùng có thể đăng nhập và tự bật lại hồ sơ.";
+      if (!confirm(message)) return;
+      await send("/admin/users/" + encodeURIComponent(id) + "/ban", { banned });
+      await loadPage("admin");
+      notify(banned ? "Đã khóa tài khoản." : "Đã mở khóa tài khoản.");
+      return;
+    }
+    if (action === "export") {
+      const data = await api("/account/export");
+      const blob = new Blob([JSON.stringify(data, null, 2)], {
+        type: "application/json",
+      });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "roommate-du-lieu-" + Date.now() + ".json";
+      a.click();
+      URL.revokeObjectURL(a.href);
+      notify("Đã xuất dữ liệu của bạn.");
+      return;
+    }
+    if (action === "delete-account") {
+      S.dialog = { type: "delete" };
+      render();
+      return;
+    }
+    if (action === "admin-plan") {
+      if (
+        !confirm(
+          kind === "approve"
+            ? "Bạn đã xác minh quyền lợi/thanh toán và muốn cấp gói?"
+            : "Từ chối yêu cầu này?",
+        )
+      )
+        return;
+      await send("/admin/plan/" + id, { action: kind });
+      await loadPage("admin");
+      notify("Đã xử lý yêu cầu.");
+      return;
+    }
+    if (action === "admin-reward") {
+      if (
+        !confirm(
+          kind === "approve"
+            ? "Đã kiểm tra hồ sơ thật, chống gian lận và muốn cộng thưởng?"
+            : "Từ chối thưởng này?",
+        )
+      )
+        return;
+      await send("/admin/reward/" + id, { action: kind });
+      await loadPage("admin");
+      notify("Đã xử lý thưởng.");
+      return;
+    }
+    if (action === "admin-resolve") {
+      await send("/admin/report/" + id);
+      await loadPage("admin");
+      notify("Đã xử lý báo cáo.");
+      return;
+    }
+    if (action === "admin-review-risk" && id) {
+      await send("/admin/risks/" + encodeURIComponent(id) + "/review");
+      await loadPage("admin");
+      notify("Đã đánh dấu xem cảnh báo.");
+      return;
+    }
+  } catch (e) {
+    notify(e.message, true);
+  }
+}
+function formValues(form: HTMLFormElement): Record<string, string> {
+  return Object.fromEntries(
+    Array.from(new FormData(form), ([key, value]) => [key, String(value)]),
+  );
+}
+
+function copySetupFields(data: Record<string, string>) {
+  const p = S.profileDraft;
+  if (!p) return;
+  if (S.setupStep === 0) {
+    Object.assign(p, {
+      name: data.name, school: data.school, hometown: data.hometown, area: data.area,
+      age: Number(data.age), budget_min: Number(data.budget_min),
+      budget_max: Number(data.budget_max), move_days: Number(data.move_days),
+    });
+  } else if (S.setupStep === setupReviewStep) {
+    Object.assign(p, {
+      gender: data.gender, preferred_gender: data.preferred_gender, bio: data.bio,
+      smoking: Boolean(data.smoking), no_smoking: Boolean(data.no_smoking),
+      pets: Boolean(data.pets), no_pets: Boolean(data.no_pets), active: Boolean(data.active),
+    });
+  }
+}
+
+function changeSetupStep(step: number, error = "") {
+  S.setupStep = step;
+  S.setupError = error;
+  render();
+  $("#setup-title")?.focus();
+}
+
+function invalidPreference(p: Profile) {
+  return traits.find(({ k }) => {
+    const [start, end] = p.tolerances[k];
+    return !start || !end || start > end;
+  });
+}
+
+async function submit(form: HTMLFormElement) {
+  const data = formValues(form);
+  const f = form.id;
+  try {
+    if (f === "listing-filters") {
+      S.listingFilters = { kind: data.kind, q: data.q.trim(), max_price: data.max_price, offset: 0 };
+      return await loadListingPage("listings");
+    }
+    if (f === "listing-form") {
+      const submitButton = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (submitButton?.disabled) return;
+      const discard = form.querySelector<HTMLButtonElement>('[data-action="assistant-discard-listing"]');
+      if (submitButton) submitButton.disabled = true;
+      if (discard) discard.disabled = true;
+      try {
+        const state = assistantState;
+        const editor = state.listingEditor;
+        if (data.assistant_token !== editor?.confirmation_token) {
+          notify("Biểu mẫu đã thay đổi. Vui lòng mở lại bản nháp.", true);
+          return;
+        }
+        const input = { ...data, publish: Boolean(data.publish) };
+        const item = editor
+          ? await send<ApiResponses["/assistant/confirm-listing"]>("/assistant/confirm-listing",
+              { ...input, confirmation_token: editor.confirmation_token })
+          : await send<{ id: string }>("/listings/mine", input, "PUT");
+        if (state !== assistantState) return;
+        if (editor) {
+          const message = state.messages.find((message) => message.listingDraft === editor);
+          if (message) {
+            message.listingDraft = undefined;
+            message.publishedListingId = item.id;
+            message.text = "Tin ở ghép đã được đăng công khai.";
+          }
+          state.listingEditor = undefined;
+        }
+        S.listingId = item.id;
+        notify("Tin ở ghép đã được đăng. Bạn có thể sao chép link để chia sẻ.");
+        return navigate("listing-detail");
+      } finally {
+        if (submitButton) submitButton.disabled = false;
+        if (discard) discard.disabled = false;
+      }
+    }
+    if (f === "link-google-form") {
+      await startGoogle("link", { password: data.password });
+      return;
+    }
+    if (f === "admin-users-filter") {
+      await filterAdminUsers({
+        q: data.q.trim(),
+        status: data.status,
+        page: 1,
+      });
+      return;
+    }
+    if (f === "student-verification-form") {
+      const card = new FormData(form).get("card");
+      if (!(card instanceof File) || !card.size || !data.consent)
+        throw Error("Hãy chọn ảnh và xác nhận đã che thông tin.");
+      if (!["image/jpeg", "image/png"].includes(card.type))
+        throw Error("Chỉ nhận ảnh JPEG hoặc PNG.");
+      if (card.size > 4 * 1024 * 1024) throw Error("Ảnh vượt quá 4 MB.");
+      const submitButton = form.querySelector<HTMLButtonElement>(
+        'button[type="submit"]',
+      );
+      if (submitButton?.disabled) return;
+      if (submitButton) submitButton.disabled = true;
+      try {
+        await api("/student-verification", {
+          method: "PUT",
+          body: card,
+          headers: {
+            "Content-Type": card.type,
+            "X-Student-Card-Consent": "true",
+            "X-Verification-Document-Type": data.document_type,
+          },
+        });
+        if (S.studentCardPreview) {
+          URL.revokeObjectURL(S.studentCardPreview);
+          S.studentCardPreview = null;
+        }
+        await loadPage("profile");
+        notify("Đã gửi ảnh giấy tờ. Bạn có thể xem trạng thái tại đây.");
+      } finally {
+        if (submitButton) submitButton.disabled = false;
+      }
+      return;
+    }
+    if (f === "forgot-password-form") {
+      if (S.busy) return;
+      S.busy = true;
+      const res = await send<{
+        ok: boolean;
+        delivery: "email" | "console" | "unavailable";
+        message: string;
+      }>("/auth/forgot-password", { email: data.email });
+      S.forgotNotice = res.message;
+      S.forgotDelivery = res.delivery;
+      S.busy = false;
+      render();
+      notify(res.message);
+      return;
+    }
+    if (f === "reset-password-form") {
+      if (S.busy) return;
+      const token = (data.token || S.resetToken || "").trim();
+      if (token.length < 16) {
+        throw Error("Vui lòng nhập mã hoặc mở đúng liên kết đặt lại mật khẩu.");
+      }
+      if (data.password !== data.confirm_password) {
+        throw Error("Mật khẩu mới và mật khẩu xác nhận không khớp.");
+      }
+      S.busy = true;
+      const res = await send<{ ok: boolean; message: string }>(
+        "/auth/reset-password",
+        {
+          token,
+          password: data.password,
+          confirm_password: data.confirm_password,
+        },
+      );
+      S.me = null;
+      S.resetToken = "";
+      S.resetStatusMessage = "";
+      S.resetStatusError = false;
+      S.forgotNotice = "";
+      S.forgotDelivery = "";
+      S.publicView = "auth";
+      S.loginMode = "login";
+      S.authNotice = res.message;
+      const cleanUrl = new URL(location.href);
+      cleanUrl.pathname = "/";
+      cleanUrl.searchParams.set("auth", "login");
+      cleanUrl.searchParams.delete("token");
+      cleanUrl.searchParams.delete("reset_token");
+      history.replaceState(null, "", cleanUrl);
+      S.busy = false;
+      render();
+      notify(res.message);
+      return;
+    }
+    if (f === "auth-form") {
+      if (S.busy) return;
+      let reg = S.loginMode === "register";
+      if (reg && data.password !== data.confirm_password) {
+        throw Error("Mật khẩu xác nhận không khớp.");
+      }
+      S.busy = true;
+      const payload: Record<string, string> = {
+        email: data.email,
+        password: data.password,
+      };
+      if (reg) {
+        payload.name = data.name;
+        payload.confirm_password = data.confirm_password;
+        payload.referral =
+          data.referral ||
+          new URLSearchParams(location.search).get("ref") ||
+          "";
+      }
+      await send(reg ? "/register" : "/login", payload);
+      S.authNotice = "";
+      S.verification = null;
+      S.activity = null;
+      S.discover = null;
+      S.recommendations = null;
+      S.homeListings = null;
+      S.compareIds.clear();
+      S.chatDrafts.clear();
+      S.viewingQuestions.clear();
+      S.area = "";
+      S.search = "";
+      S.hometownFilter = "";
+      S.maxBudget = 0;
+      S.showOther = false;
+      S.verifiedOnly = false;
+      S.discoverSort = "match";
+      S.savedProfiles = null;
+      S.invites = null;
+      S.inboxFilter = "all";
+      S.profileTab = "basics";
+      if (S.studentCardPreview) {
+        URL.revokeObjectURL(S.studentCardPreview);
+        S.studentCardPreview = null;
+      }
+      resetAdmin();
+      await refreshMe();
+      const landing = afterAuthentication();
+      S.setupStep = 0;
+      S.setupError = "";
+      S.busy = false;
+      await setPage(landing);
+      if (landing === "setup") $("#setup-title")?.focus();
+      notify(
+        reg
+          ? "Đăng ký thành công! Hoàn thiện hồ sơ để bắt đầu."
+          : "Đăng nhập thành công.",
+      );
+      return;
+    }
+    if (f === "setup-form") {
+      if (S.busy || S.me.profile.profile_complete) return;
+      copySetupFields(data);
+      const p = S.profileDraft;
+      if (S.setupStep === 0 && (p.name.trim().length < 2 || p.budget_min > p.budget_max))
+        return changeSetupStep(0, p.name.trim().length < 2
+          ? "Tên hiển thị cần có ít nhất 2 ký tự."
+          : "Ngân sách tối đa cần bằng hoặc lớn hơn mức tối thiểu.");
+      if (S.setupStep === 2) {
+        const invalid = invalidPreference(p);
+        if (invalid)
+          return changeSetupStep(2, `${invalid.name}: chọn lại để câu đầu đứng trước hoặc trùng với câu cuối trong danh sách.`);
+      }
+      if (S.setupStep < setupReviewStep) return changeSetupStep(S.setupStep + 1);
+      if ((p.smoking && p.no_smoking) || (p.pets && p.no_pets))
+        return changeSetupStep(setupReviewStep, "Hãy kiểm tra các lựa chọn về hút thuốc và thú cưng đang mâu thuẫn.");
+      S.busy = true;
+      S.setupError = "";
+      render();
+      try {
+        await send("/profile", { ...p, lifestyle_answers: S.lifestyleDraft }, "PUT");
+        await refreshMe();
+        S.discover = null;
+        notify("Đã lưu hồ sơ. Bạn có thể bắt đầu khám phá.");
+        return navigate(S.listingReturn ? afterAuthentication() : "discover");
+      } catch (error) {
+        S.setupError = error instanceof Error ? error.message : "Chưa lưu được hồ sơ.";
+      } finally {
+        S.busy = false;
+        if (S.page === "setup") changeSetupStep(S.setupStep, S.setupError);
+      }
+      return;
+    }
+    if (f === "profile-form") {
+      copyProfileDraftFromForm();
+      const p = S.profileDraft;
+      const invalid = invalidPreference(p);
+      if (invalid) throw Error(`${invalid.name}: chọn lại để câu đầu đứng trước hoặc trùng với câu cuối trong danh sách.`);
+      const body = {
+        ...p,
+        lifestyle_answers: S.lifestyleDraft,
+      };
+      await api("/profile", { method: "PUT", body: JSON.stringify(body) });
+      await refreshMe();
+      notify("Đã lưu hồ sơ và cập nhật ranh giới sống chung.");
+      S.verification = null;
+      S.aiExtracted = null;
+      S.aiExtractRemoved = [];
+      S.aiExtractError = "";
+      S.aiExtractSource = null;
+      S.aiExtractText = "";
+      if (S.page === "profile") render();
+      await loadPage("profile");
+      return;
+    }
+    if (f === "filter-form") {
+      S.area = data.area;
+      S.search = data.q || "";
+      S.hometownFilter = data.hometown.trim();
+      S.maxBudget = Number(data.max_budget) || 0;
+      S.showOther = !!data.show_other;
+      S.verifiedOnly = !!data.verified;
+      S.discoverSort = data.sort === "newest" ? "newest" : "match";
+      await loadDiscover();
+      render();
+      return;
+    }
+    if (f === "chat-form") {
+      const id = S.chatId;
+      const input = form.querySelector<HTMLInputElement>("input[name=body]");
+      const control = form.querySelector<HTMLButtonElement>("button[type=submit]");
+      if (!id || !input || !control || control.disabled || !data.body.trim()) return;
+      S.sendingChats.add(id);
+      control.disabled = true;
+      input.readOnly = true;
+      try {
+        await send(`/invites/${id}/messages`, { body: data.body });
+        if (S.chatDrafts.get(id) === data.body) S.chatDrafts.delete(id);
+        if (input.isConnected) input.value = "";
+      } finally {
+        S.sendingChats.delete(id);
+        control.disabled = false;
+        input.readOnly = false;
+        if (!input.isConnected && S.page === "chat" && S.chatId === id) render();
+      }
+      if (S.page === "chat" && S.chatId === id) {
+        await loadPage("chat");
+        $('#chat-form input[name="body"]')?.focus();
+      }
+      return;
+    }
+    if (f === "meeting-form") {
+      const id = S.dialog?.id;
+      if (!id || S.chatId !== id) return;
+      const starts = new Date(data.starts_at).getTime();
+      if (!Number.isFinite(starts) || starts <= Date.now())
+        throw Error("Chọn thời gian trong tương lai.");
+      await send(`/invites/${id}/meetings`, {
+        starts_at: Math.floor(starts / 1000),
+        location: data.location,
+        note: data.note,
+      });
+      S.dialog = null;
+      await loadPage("chat");
+      notify("Đã gửi đề xuất lịch hẹn.");
+      return;
+    }
+    if (f === "move-in-form") {
+      await send(`/households/${S.houseId}/move-in`, {
+        move_in_date: data.move_in_date,
+      });
+      await loadPage("house-detail");
+      notify("Đã xác nhận ngày chuyển vào.");
+      return;
+    }
+    if (f === "expense-form") {
+      await send(`/households/${S.houseId}/expenses`, {
+        title: data.title,
+        amount: Number(data.amount),
+        payer_id: data.payer_id,
+      });
+      S.dialog = null;
+      await loadPage("house-detail");
+      notify("Đã lưu hóa đơn.");
+      return;
+    }
+    if (f === "agreement-form") {
+      await send(`/households/${S.houseId}/agreements`, { title: data.title });
+      S.dialog = null;
+      await loadPage("house-detail");
+      notify("Đã thêm thỏa thuận.");
+      return;
+    }
+    if (f === "gift-form") {
+      await send("/referrals/gift", {
+        recipient_code: data.recipient_code,
+        amount: Number(data.amount),
+      });
+      S.dialog = null;
+      await refreshMe();
+      await loadPage("referral");
+      notify("Đã chuyển Room Credit.");
+      return;
+    }
+    if (f === "ticket-form") {
+      await send("/support", {
+        category: data.category,
+        title: data.title,
+        body: data.body,
+      });
+      S.dialog = null;
+      await loadPage("support");
+      notify("Đã gửi yêu cầu hỗ trợ.");
+      return;
+    }
+    if (f === "ticket-reply-form") {
+      await send("/support/" + S.ticketId + "/reply", { body: data.body });
+      await loadPage("ticket");
+      notify("Đã gửi phản hồi.");
+      return;
+    }
+    if (f === "plan-form") {
+      await send("/plans/request", {
+        plan: S.dialog.plan,
+        credit_to_apply: Number(data.credit_to_apply) || 0,
+        note: data.note || "",
+      });
+      S.dialog = null;
+      await loadPage("plans");
+      notify("Đã gửi yêu cầu nâng cấp, đang chờ duyệt.");
+      return;
+    }
+    if (f === "report-form") {
+      const listing = S.dialog.type === "report-listing";
+      await send(listing ? `/listings/${encodeURIComponent(S.dialog.id)}/report` : "/reports",
+        { user_id: S.dialog.id, reason: data.reason });
+      S.dialog = null;
+      render();
+      notify("Đã tiếp nhận báo cáo.");
+      return;
+    }
+    if (f === "delete-form") {
+      await api("/account", {
+        method: "DELETE",
+        body: JSON.stringify({ password: data.password }),
+      });
+      S.dialog = null;
+      S.me = null;
+      S.loginMode = "login";
+      render();
+      notify("Tài khoản đã được xóa.");
+      return;
+    }
+  } catch (e) {
+    notify(e.message, true);
+  } finally {
+    S.busy = false;
+  }
+}
+
+function copyProfileDraftFromForm() {
+  const f = $<HTMLFormElement>("#profile-form");
+  if (!f || !S.profileDraft || !f.querySelector('[name="name"]')) return;
+  const d = formValues(f);
+  const p = S.profileDraft;
+  p.name = d.name ?? p.name;
+  p.age = d.age !== undefined && d.age !== "" ? Number(d.age) : p.age;
+  p.school = d.school ?? p.school;
+  p.hometown = d.hometown ?? p.hometown;
+  p.area = d.area ?? p.area;
+  p.gender = d.gender ?? p.gender;
+  p.preferred_gender = d.preferred_gender ?? p.preferred_gender;
+  p.budget_min = d.budget_min !== undefined && d.budget_min !== "" ? Number(d.budget_min) : p.budget_min;
+  p.budget_max = d.budget_max !== undefined && d.budget_max !== "" ? Number(d.budget_max) : p.budget_max;
+  p.move_days = d.move_days !== undefined && d.move_days !== "" ? Number(d.move_days) : p.move_days;
+  p.bio = d.bio ?? p.bio;
+  p.smoking = !!d.smoking;
+  p.no_smoking = !!d.no_smoking;
+  p.pets = !!d.pets;
+  p.no_pets = !!d.no_pets;
+  p.active = !!d.active;
+}
+
+function syncProfileProgressUi() {
+  if (S.page !== "profile" || !S.profileDraft) return;
+  const { pct, missing, lifestyleAnswered } = profileCompleteness(S.profileDraft);
+  const heading = $(".profile-progress-head strong");
+  const sub = $(".profile-progress-head span");
+  const bar = $<HTMLElement>(".profile-progress-bar span");
+  const lifestyleChip = $(".tab-pill-count");
+  const panelChip = $("#lifestyle-panel-count");
+  const livePreview = $("#lifestyle-live-preview");
+  if (heading) heading.textContent = `Độ hoàn thiện hồ sơ: ${pct}%`;
+  if (sub) sub.textContent = missing.length ? `Còn bổ sung: ${missing.slice(0, 2).join(", ")}` : "Hồ sơ đầy đủ, sẵn sàng ghép đôi";
+  if (bar) bar.style.width = `${pct}%`;
+  if (lifestyleChip) lifestyleChip.textContent = `${lifestyleAnswered}/${scenarios.length}`;
+  if (panelChip) {
+    panelChip.textContent = `${lifestyleAnswered}/${scenarios.length} câu đã chọn`;
+    panelChip.className = `chip ${lifestyleAnswered >= 5 ? "accepted" : ""}`;
+  }
+  if (livePreview) livePreview.innerHTML = lifestyleDraftSummaryHtml();
+}
+
+document.addEventListener("click", async (e) => {
+  if (!(e.target instanceof Element)) return;
+
+  const openMenu = document.querySelector<HTMLDetailsElement>(".user-menu-dropdown[open]");
+  if (openMenu && !openMenu.contains(e.target)) {
+    openMenu.removeAttribute("open");
+  }
+
+  if (e.target.closest("a") && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) return;
+  const nav = e.target.closest<HTMLElement>("[data-page]");
+  const page = nav?.dataset.page;
+  if (page && Object.hasOwn(titlemap, page)) {
+    e.preventDefault();
+    if (openMenu) openMenu.removeAttribute("open");
+    return navigate(page as Page);
+  }
+
+  const chipEl = e.target.closest<HTMLElement>(".ai-evidence-chip");
+  if (chipEl && chipEl.dataset.evidence) {
+    e.preventDefault();
+    notify(`Trích dẫn: “${chipEl.dataset.evidence}”`);
+    return;
+  }
+
+  const act = e.target.closest<HTMLElement>("[data-action]");
+  if (act?.dataset.action) {
+    if (act.dataset.action === "overlay-close" && e.target !== act) return;
+    e.preventDefault();
+    if (openMenu) openMenu.removeAttribute("open");
+    return perform(act.dataset.action, act);
+  }
+});
+document.addEventListener("change", (e) => {
+  const control = e.target;
+  if (control instanceof HTMLSelectElement && control.id === "verification-document-type") {
+    const doc = verificationDocuments[control.value as VerificationDocumentType];
+    const guidance = $("#verification-redaction");
+    if (guidance) guidance.textContent = doc.redaction;
+    const consent = control.form?.querySelector<HTMLInputElement>('input[name="consent"]');
+    if (consent) consent.checked = false;
+    const fileInput = control.form?.querySelector<HTMLInputElement>("#student-card");
+    if (fileInput) {
+      fileInput.value = "";
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    return;
+  }
+  if (control instanceof HTMLInputElement && control.id === "student-card") {
+    const consent = control.form?.querySelector<HTMLInputElement>('input[name="consent"]');
+    if (consent) consent.checked = false;
+    if (S.studentCardPreview) {
+      URL.revokeObjectURL(S.studentCardPreview);
+      S.studentCardPreview = null;
+    }
+    const file = control.files?.[0];
+    if (file && ["image/jpeg", "image/png"].includes(file.type)) {
+      S.studentCardPreview = URL.createObjectURL(file);
+    }
+    const slot = $("#student-card-preview-slot");
+    if (slot) {
+      slot.innerHTML = S.studentCardPreview
+        ? `<div class="student-card-preview"><img src="${S.studentCardPreview}" alt="Xem trước ảnh giấy tờ"><small class="muted">Ảnh xem trước (chỉ ở trình duyệt cho tới khi bạn bấm gửi).</small></div>`
+        : "";
+    }
+    return;
+  }
+  const p = S.profileDraft;
+  if (!p || !(control instanceof HTMLInputElement || control instanceof HTMLSelectElement)) return;
+  if (control.form?.id === "profile-form") {
+    copyProfileDraftFromForm();
+  }
+  const scenario = scenarios.find(({ id }) => id === control.dataset.scenario);
+  if (scenario) {
+    if (control.value) S.lifestyleDraft[scenario.id] = Number(control.value);
+    else delete S.lifestyleDraft[scenario.id];
+    syncProfileProgressUi();
+    return;
+  }
+  const { matchHabit, matchWeight, range, side } = control.dataset;
+  const key = traits.find(({ k }) => k === (matchHabit ?? matchWeight ?? range))?.k;
+  if (!key) {
+    syncProfileProgressUi();
+    return;
+  }
+  const value = Number(control.value);
+  if (matchHabit) p.habits[key] = value;
+  if (matchWeight) p.weights[key] = value;
+  if (range) p.tolerances[key][side === "1" ? 1 : 0] = value;
+  syncProfileProgressUi();
+});
+document.addEventListener("submit", (e) => {
+  if (!(e.target instanceof HTMLFormElement) || !e.target.id) return;
+  e.preventDefault();
+  if (e.target.id === "assistant-form") {
+    const input = e.target.querySelector<HTMLInputElement>('input[name="assistant_message"]');
+    const value = input?.value.trim();
+    if (!value || assistantState.isLoading) return;
+    assistantState.composer = "";
+    void sendAssistantMessage(value);
+    return;
+  }
+  submit(e.target);
+});
+document.addEventListener("input", (e) => {
+  const input = e.target;
+  if (input instanceof HTMLInputElement && input.form?.id === "assistant-form") {
+    assistantState.composer = input.value;
+    return;
+  }
+  if ((input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement || input instanceof HTMLSelectElement) && input.form?.id === "profile-form") {
+    copyProfileDraftFromForm();
+    syncProfileProgressUi();
+  }
+  const editor = assistantState.listingEditor;
+  if (editor &&
+      (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement || input instanceof HTMLSelectElement) &&
+      input.form?.id === "listing-form") {
+    const data = formValues(input.form);
+    editor.fields = {
+      kind: data.kind === "has-room" || data.kind === "seek-together" ? data.kind : undefined,
+      title: data.title, area: data.area, move_in: data.move_in, description: data.description,
+      price: data.price ? Number(data.price) : undefined,
+      slots: data.slots ? Number(data.slots) : undefined,
+    };
+    return;
+  }
+  if (input instanceof HTMLInputElement && input.id === "assistant-consent") {
+    assistantState.consent = input.checked;
+    return;
+  }
+  if (input instanceof HTMLTextAreaElement && input.dataset.assistantDraft) {
+    const message = assistantState.messages.find(({ id }) => id === input.dataset.assistantDraft);
+    if (message?.messageDraft && !message.confirmed) message.messageDraft.body = input.value;
+    return;
+  }
+  if (input instanceof HTMLInputElement && input.form?.id === "chat-form" && input.name === "body" && S.chatId) {
+    if (input.value) S.chatDrafts.set(S.chatId, input.value);
+    else S.chatDrafts.delete(S.chatId);
+  }
+  if (input instanceof HTMLInputElement && (input.form?.id === "reset-password-form" || input.form?.id === "auth-form")) {
+    const form = input.form;
+    const hint = form.querySelector<HTMLElement>(
+      form.id === "reset-password-form" ? "#reset-match-hint" : "#register-match-hint",
+    );
+    if (hint) {
+      const pw = form.querySelector<HTMLInputElement>('input[name="password"]')?.value ?? "";
+      const confirm = form.querySelector<HTMLInputElement>('input[name="confirm_password"]')?.value ?? "";
+      if (!confirm) {
+        hint.textContent = "";
+        hint.className = "auth-match-hint";
+      } else if (pw === confirm) {
+        hint.textContent = "✓ Mật khẩu xác nhận khớp";
+        hint.className = "auth-match-hint ok";
+      } else {
+        hint.textContent = "Mật khẩu xác nhận chưa khớp";
+        hint.className = "auth-match-hint error";
+      }
+    }
+  }
+  if (input instanceof HTMLInputElement && input.dataset.action === "sim-note") {
+    const q = Number(input.dataset.q);
+    if (!isNaN(q)) {
+      S.simDraftNotes[q] = input.value;
+    }
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.isComposing) return;
+  if (assistantState.isOpen && (!S.dialog || document.activeElement?.closest("#assistant-root"))) {
+    e.preventDefault();
+    setAssistantOpen(false);
+  } else if (S.dialog) closeDialog();
+});
+async function boot() {
+  const url = new URL(location.href);
+  const status = url.searchParams.get("google");
+  const messages: Record<string, string> = {
+    linked: "Đã liên kết tài khoản Google.",
+    deleted: "Đã xóa tài khoản RoommateMatch.",
+    existing: "Email đã có tài khoản. Đăng nhập bằng mật khẩu, sau đó vào Hồ sơ của tôi để liên kết Google.",
+    register: "Google này chưa có tài khoản RoommateMatch. Bạn có thể đăng ký bên dưới.",
+    cancelled: "Bạn đã hủy thao tác với Google.",
+    expired: "Yêu cầu xác nhận đã hết hạn. Bạn có thể thử lại.",
+    different: "Tài khoản Google được chọn không khớp với tài khoản RoommateMatch.",
+    blocked: "Tài khoản đã bị tạm khóa.",
+    unavailable: "Đăng nhập Google hiện chưa khả dụng.",
+    error: "Không thể xác nhận tài khoản Google. Vui lòng thử lại.",
+  };
+  if (status) {
+    const target = sessionStorage.getItem("roommate-listing-return");
+    sessionStorage.removeItem("roommate-listing-return");
+    if (target && /^[a-z0-9-]{1,64}$/i.test(target)) S.listingReturn = target;
+    url.searchParams.delete("google");
+    history.replaceState(null, "", url);
+    if (status !== "linked") S.publicView = "auth";
+    if (status === "register") S.loginMode = "register";
+    if (status === "existing" || status === "deleted") S.loginMode = "login";
+  }
+  if (S.resetToken && S.publicView === "auth" && S.loginMode === "reset") {
+    url.pathname = "/";
+    url.searchParams.set("auth", "reset");
+    url.searchParams.delete("token");
+    url.searchParams.delete("reset_token");
+    history.replaceState(null, "", url);
+    void api<{ valid: boolean; status: string; message?: string }>(
+      `/auth/reset-password?token=${encodeURIComponent(S.resetToken)}`,
+    )
+      .then((res) => {
+        if (!res.valid && res.message) {
+          S.resetStatusMessage = res.message;
+          S.resetStatusError = true;
+          if (S.publicView === "auth" && S.loginMode === "reset") render();
+        }
+      })
+      .catch(() => {});
+  }
+  const providers = api<{ google: boolean }>("/auth/providers").catch(() => ({ google: false }));
+  const listingPage = listingPageFromUrl();
+  if (S.publicView === "auth" && S.loginMode === "reset") {
+    S.googleEnabled = (await providers).google;
+    render();
+    return;
+  }
+  try {
+    await refreshMe();
+    S.googleEnabled = (await providers).google;
+    if (listingPage) await setPage(listingPage, false);
+    else await setPage(status === "linked" && S.me.profile.profile_complete ? "profile" : afterAuthentication());
+  } catch (e) {
+    S.googleEnabled = (await providers).google;
+    S.me = null;
+    if (listingPage) {
+      await setPage(listingPage, false);
+      return;
+    }
+    if (
+      e.message.includes("đăng nhập") ||
+      e.message.includes("Phiên") ||
+      e.message.includes("401")
+    ) {
+      S.me = null;
+      render();
+    } else {
+      S.me = null;
+      render();
+      notify(e.message, true);
+    }
+  }
+  if (status && Object.hasOwn(messages, status))
+    notify(messages[status], status !== "linked" && status !== "deleted" && status !== "register");
+}
+window.addEventListener("popstate", () => {
+  const page = listingPageFromUrl();
+  const route = resolvePublicRouteFromUrl();
+  if (route.view === "auth" && route.mode === "reset") {
+    S.publicView = "auth";
+    S.loginMode = "reset";
+    if (route.resetToken) S.resetToken = route.resetToken;
+    render();
+    return;
+  }
+  if (!S.me && !page) {
+    S.publicView = route.view;
+    S.loginMode = route.mode;
+    S.page = "home";
+    render();
+    return;
+  }
+  void setPage(page ?? (S.me && !S.me.profile.profile_complete ? "setup" : "home"), false);
+});
+boot();
+setInterval(() => {
+  if (
+    S.me &&
+    !document.hidden &&
+    ["inbox", "chat"].includes(S.page) &&
+    !S.dialog &&
+    !document.activeElement?.closest("#assistant-root") &&
+    !document.activeElement?.closest("#chat-form") &&
+    !document.activeElement?.closest(".simulation-card")
+  )
+    loadPage(S.page);
+}, 12000);
+setInterval(() => {
+  if (S.me && !document.hidden && S.page !== "inbox") void refreshActivity();
+}, 45000);
+
+export {};
+
+
+document.addEventListener("input", (e) => {
+  if (e.target instanceof HTMLTextAreaElement && e.target.id === "ai-extract-text") {
+    S.aiExtractText = e.target.value;
+  }
+});

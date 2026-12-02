@@ -1,0 +1,33 @@
+{
+  "name": "roommate-match",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.browser.json && node dist/src/build-offline.js",
+    "build:vercel": "tsc -p tsconfig.json && tsc -p tsconfig.browser.json && node dist/src/build-vercel.js",
+    "dev": "npm run build && npm start",
+    "start": "node --env-file-if-exists=.env dist/src/server.js",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "manage": "node --env-file-if-exists=.env dist/src/manage.js",
+    "manage:cloud": "node --env-file-if-exists=.env.cloud dist/src/manage-cloud.js"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "@node-rs/argon2": "^2.2.2",
+    "express": "^5.3.0",
+    "google-auth-library": "^11.3.4",
+    "sharp": "^0.35.5",
+    "swagger-ui-express": "^5.0.1",
+    "unicode-case-folding": "^1.1.2"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.19.2",
+    "@types/swagger-ui-express": "^4.1.8",
+    "typescript": "^5.9.3"
+  }
+}

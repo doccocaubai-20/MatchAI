@@ -1,0 +1,10 @@
+services:
+  roommate:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - roommate_data:/data
+    restart: unless-stopped
+volumes:
+  roommate_data:

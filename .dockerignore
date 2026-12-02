@@ -1,0 +1,16 @@
+node_modules
+dist
+data
+backups
+.env
+.env.*
+.git
+.vercel
+coverage
+previews
+screenshots
+*.db*
+*.sqlite*
+*.pem
+*.key
+XEM_GIAO_DIEN_OFFLINE.html

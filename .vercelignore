@@ -1,0 +1,16 @@
+data/
+backups/
+coverage/
+node_modules/
+dist/
+previews/
+screenshots/
+.env*
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite*
+*.pem
+*.key
+XEM_GIAO_DIEN_OFFLINE.html

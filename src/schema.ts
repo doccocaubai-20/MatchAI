@@ -1,0 +1,243 @@
+const verificationDocumentType = `document_type TEXT NOT NULL DEFAULT 'student_card'
+ CHECK(document_type IN ('student_card','enrollment_certificate','citizen_id'))`;
+
+export const ADD_VERIFICATION_DOCUMENT_TYPE =
+  `ALTER TABLE student_verifications ADD COLUMN ${verificationDocumentType}`;
+
+export const SCHEMA = `
+CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, pw_hash TEXT NOT NULL,
+ name TEXT NOT NULL, is_admin INTEGER DEFAULT 0, banned INTEGER DEFAULT 0, created INTEGER NOT NULL,
+ referral_code TEXT NOT NULL UNIQUE, referrer_id TEXT REFERENCES users(id),
+ plan TEXT NOT NULL DEFAULT 'basic',plan_start INTEGER NOT NULL,plan_end INTEGER NOT NULL,credits INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS profiles(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ age INTEGER NOT NULL DEFAULT 20, school TEXT DEFAULT '',area TEXT DEFAULT 'Hà Đông',
+ budget_min INTEGER NOT NULL DEFAULT 1500,budget_max INTEGER NOT NULL DEFAULT 2500,
+ move_days INTEGER NOT NULL DEFAULT 30, bio TEXT DEFAULT '',gender TEXT DEFAULT 'Không công khai',preferred_gender TEXT DEFAULT 'Không quan trọng',
+ habits TEXT NOT NULL,tolerances TEXT NOT NULL,weights TEXT NOT NULL,
+ smoking INTEGER DEFAULT 0,no_smoking INTEGER DEFAULT 1,pets INTEGER DEFAULT 0,no_pets INTEGER DEFAULT 0,
+ active INTEGER NOT NULL DEFAULT 1, updated INTEGER NOT NULL,confirmed INTEGER NOT NULL,profile_complete INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ expires INTEGER NOT NULL,created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS invites(id TEXT PRIMARY KEY,from_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ to_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,status TEXT NOT NULL DEFAULT 'pending',
+ created INTEGER NOT NULL,updated INTEGER NOT NULL, UNIQUE(from_id,to_id));
+CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,invite_id TEXT NOT NULL REFERENCES invites(id) ON DELETE CASCADE,
+ sender_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,body TEXT NOT NULL,created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS households(id TEXT PRIMARY KEY,invite_id TEXT NOT NULL UNIQUE REFERENCES invites(id) ON DELETE CASCADE,
+ name TEXT NOT NULL,created INTEGER NOT NULL,archived INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS expenses(id TEXT PRIMARY KEY,household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+ author_id TEXT NOT NULL REFERENCES users(id),payer_id TEXT NOT NULL REFERENCES users(id),title TEXT NOT NULL,
+ amount INTEGER NOT NULL,created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS agreements(id TEXT PRIMARY KEY,household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+ author_id TEXT NOT NULL REFERENCES users(id),title TEXT NOT NULL,created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY,reporter_id TEXT NOT NULL REFERENCES users(id),
+ reported_id TEXT NOT NULL REFERENCES users(id),reason TEXT NOT NULL,created INTEGER NOT NULL,status TEXT DEFAULT 'open');
+CREATE TABLE IF NOT EXISTS blocks(blocker_id TEXT REFERENCES users(id) ON DELETE CASCADE,blocked_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+ created INTEGER NOT NULL,PRIMARY KEY(blocker_id,blocked_id));
+CREATE TABLE IF NOT EXISTS plan_requests(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ plan TEXT NOT NULL,status TEXT DEFAULT 'pending',note TEXT DEFAULT '',created INTEGER NOT NULL,updated INTEGER NOT NULL, credit_to_apply INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS rewards(id TEXT PRIMARY KEY,referrer_id TEXT NOT NULL REFERENCES users(id),
+ referred_id TEXT NOT NULL UNIQUE REFERENCES users(id),status TEXT NOT NULL DEFAULT 'pending',
+ amount INTEGER NOT NULL DEFAULT 10000,created INTEGER NOT NULL,updated INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS credit_ledger(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ amount INTEGER NOT NULL,reason TEXT NOT NULL,created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_invites_to ON invites(to_id,created);
+CREATE INDEX IF NOT EXISTS idx_messages_invite ON messages(invite_id,created);
+CREATE INDEX IF NOT EXISTS idx_profile_fresh ON profiles(active,confirmed);
+CREATE TABLE IF NOT EXISTS support_tickets(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ category TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'open',
+ created INTEGER NOT NULL,updated INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS support_replies(id TEXT PRIMARY KEY,ticket_id TEXT NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+ sender_id TEXT NOT NULL REFERENCES users(id),body TEXT NOT NULL,created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_support_tickets_user ON support_tickets(user_id,created);
+CREATE TABLE IF NOT EXISTS student_verifications(
+ id TEXT PRIMARY KEY,
+ user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+ name TEXT NOT NULL,
+ school TEXT NOT NULL,
+ ${verificationDocumentType},
+ status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected','expired')),
+ image BLOB,
+ created INTEGER NOT NULL,
+ reviewed INTEGER,
+ reviewer_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+ CHECK((status='pending' AND image IS NOT NULL) OR (status!='pending' AND image IS NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_student_verifications_status ON student_verifications(status,created);
+CREATE TABLE IF NOT EXISTS saved_profiles (
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ profile_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ created INTEGER NOT NULL,
+ PRIMARY KEY(user_id,profile_id)
+);
+CREATE TABLE IF NOT EXISTS message_reads (
+ invite_id TEXT NOT NULL REFERENCES invites(id) ON DELETE CASCADE,
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+ PRIMARY KEY(invite_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS meetings (
+ id TEXT PRIMARY KEY,
+ invite_id TEXT NOT NULL REFERENCES invites(id) ON DELETE CASCADE,
+ proposer_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ starts_at INTEGER NOT NULL,
+ location TEXT NOT NULL,
+ note TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('pending','confirmed','declined','cancelled')),
+ created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_meetings_invite ON meetings(invite_id,starts_at);
+CREATE TABLE IF NOT EXISTS ai_usage (
+ day INTEGER NOT NULL,
+ user_id TEXT NOT NULL,
+ requests INTEGER NOT NULL,
+ PRIMARY KEY(day,user_id)
+);
+CREATE TABLE IF NOT EXISTS lifestyle_answers (
+ user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ answers TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS profile_hometowns (
+ user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ hometown TEXT NOT NULL,
+ search_text TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS google_accounts (
+ subject TEXT PRIMARY KEY,
+ user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS google_auth_requests (
+ state_hash TEXT PRIMARY KEY,
+ browser_hash TEXT NOT NULL,
+ session_hash TEXT NOT NULL,
+ verifier TEXT NOT NULL,
+ nonce TEXT NOT NULL,
+ intent TEXT NOT NULL,
+ referral TEXT NOT NULL,
+ expires INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_google_auth_expiry ON google_auth_requests(expires);
+CREATE TABLE IF NOT EXISTS room_listings (
+ id TEXT PRIMARY KEY,
+ user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+ kind TEXT NOT NULL CHECK(kind IN ('has-room','seek-together')),
+ title TEXT NOT NULL,
+ area TEXT NOT NULL,
+ price INTEGER NOT NULL,
+ slots INTEGER NOT NULL,
+ move_in TEXT NOT NULL,
+ description TEXT NOT NULL,
+ search_text TEXT NOT NULL,
+ open INTEGER NOT NULL DEFAULT 1,
+ updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_room_listings_open ON room_listings(open,updated);
+CREATE TABLE IF NOT EXISTS room_listing_invites (
+ invite_id TEXT PRIMARY KEY REFERENCES invites(id) ON DELETE CASCADE,
+ listing_title TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ai_events(
+ id TEXT PRIMARY KEY,
+ task TEXT NOT NULL,
+ source TEXT NOT NULL,
+ ok INTEGER NOT NULL,
+ latency_ms INTEGER NOT NULL,
+ created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_events_task ON ai_events(task,created);
+CREATE TABLE IF NOT EXISTS events(
+ id TEXT PRIMARY KEY,
+ user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+ name TEXT NOT NULL,
+ ref_id TEXT,
+ area TEXT,
+ created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_events_name_created ON events(name,created);
+CREATE TABLE IF NOT EXISTS move_ins(
+ household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ move_in_date TEXT NOT NULL,
+ created INTEGER NOT NULL,
+ PRIMARY KEY(household_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS invite_feedback(
+ invite_id TEXT PRIMARY KEY REFERENCES invites(id) ON DELETE CASCADE,
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ reasons TEXT NOT NULL,
+ created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS risk_flags(
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK(kind IN ('listing','message','profile')),
+  ref_id TEXT NOT NULL,
+  level TEXT NOT NULL CHECK(level IN ('low','medium','high')),
+  reasons TEXT NOT NULL,
+  source TEXT NOT NULL,
+  reviewed INTEGER NOT NULL DEFAULT 0,
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_risk_flags_ref ON risk_flags(kind, ref_id);
+CREATE INDEX IF NOT EXISTS idx_risk_flags_reviewed ON risk_flags(reviewed, created);
+CREATE TABLE IF NOT EXISTS simulations(
+  id TEXT PRIMARY KEY,
+  invite_id TEXT NOT NULL REFERENCES invites(id) ON DELETE CASCADE,
+  status TEXT NOT NULL,
+  items TEXT NOT NULL,
+  result TEXT,
+  source TEXT,
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_simulations_invite ON simulations(invite_id,created);
+CREATE TABLE IF NOT EXISTS simulation_answers(
+  simulation_id TEXT NOT NULL REFERENCES simulations(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  answers TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  PRIMARY KEY(simulation_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS agreement_docs(
+  id TEXT PRIMARY KEY,
+  invite_id TEXT NOT NULL REFERENCES invites(id) ON DELETE CASCADE,
+  clauses TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agreement_docs_invite ON agreement_docs(invite_id, updated);
+CREATE TABLE IF NOT EXISTS agreement_signatures(
+  doc_id TEXT NOT NULL REFERENCES agreement_docs(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  signed_at INTEGER NOT NULL,
+  PRIMARY KEY(doc_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS assistant_actions(
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  action_type TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  expires INTEGER NOT NULL,
+  used INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_assistant_actions_user ON assistant_actions(user_id, expires);
+CREATE TABLE IF NOT EXISTS assistant_searches(
+  id TEXT PRIMARY KEY,
+  session_hash TEXT NOT NULL REFERENCES sessions(token_hash) ON DELETE CASCADE,
+  profile_ids TEXT NOT NULL,
+  expires INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_assistant_searches_expiry ON assistant_searches(expires);
+CREATE TABLE IF NOT EXISTS email_tokens(
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose TEXT NOT NULL CHECK(purpose IN ('verify','reset')),
+  expires INTEGER NOT NULL,
+  used INTEGER NOT NULL DEFAULT 0,
+  created INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_email_tokens_user ON email_tokens(user_id, purpose, created);
+`;
