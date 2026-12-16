@@ -105,6 +105,25 @@ import {
   suggestPassHelper,
   type RoomListingSpecsRow,
 } from "./marketplace.js";
+import {
+  PHOTO_MAX_BYTES,
+  PHOTO_MIME_TYPES,
+  prepareMarketplacePhoto,
+  scanRentalContract,
+  visionFillListing,
+  visionFillPass,
+} from "./ai-vision.js";
+import {
+  CHECKIN_ISSUES,
+  CHECKIN_KINDS,
+  mediateCheckin,
+  type CheckinKind,
+} from "./checkins.js";
+import {
+  computeDiscoverWhatIf,
+  parseSmartQuery,
+  type SmartSearchScope,
+} from "./smart-search.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const COOKIE = "roommate_session";
@@ -1399,7 +1418,21 @@ export function createHttpApp(
           Number(b.match.eligible) - Number(a.match.eligible) ||
           b.match.score - a.match.score,
       );
-    return { profiles, total: profiles.length, your_profile: mine };
+    const what_if =
+      !savedOnly && !showIneligible && profiles.length < 5
+        ? computeDiscoverWhatIf(
+            mine,
+            rows.map((row) => ({
+              profile: readProfile(row),
+              lifestyle: compareLifestyle(
+                myLifestyle,
+                row.lifestyle ? JSON.parse(row.lifestyle) : {},
+              ),
+            })),
+            profiles.length,
+          )
+        : [];
+    return { profiles, total: profiles.length, your_profile: mine, what_if };
   }
 
   userRoute("get", "/discover", async (u, req) => {
@@ -1604,6 +1637,151 @@ export function createHttpApp(
       area: text(data.area).trim().slice(0, 60),
       consent: data.consent === true,
     });
+  });
+
+  route("post", "/ai/smart-search", async (req) => {
+    const viewer = await optionalUser(req);
+    const data = body(req);
+    const scope = text(data.scope || "listings") as SmartSearchScope;
+    const query = text(data.query).trim().slice(0, 200);
+    need(["discover", "listings", "pass"].includes(scope), "Phạm vi tìm kiếm không hợp lệ.");
+    need(query.length >= 2, "Hãy nhập nhu cầu tìm kiếm (tối thiểu 2 ký tự).");
+    return parseSmartQuery(c, viewer?.id ?? null, scope, query);
+  });
+
+  userRoute("post", "/ai/contract-scan", async (u, req) => {
+    const content = text(body(req).text).trim();
+    need(content.length >= 20 && content.length <= 4000, "Dán ít nhất 20 ký tự điều khoản hoặc tải ảnh hợp đồng.");
+    return scanRentalContract(c, u.id, { text: content });
+  });
+
+  app.post(
+    "/api/ai/contract-scan/photo",
+    async (req, _res, next) => {
+      await authorizedUser(c, req);
+      need(req.is([...PHOTO_MIME_TYPES]), "Chỉ nhận ảnh JPEG, PNG hoặc WebP.", 415);
+      next();
+    },
+    express.raw({ type: [...PHOTO_MIME_TYPES], limit: PHOTO_MAX_BYTES, inflate: false }),
+    async (req, res) => {
+      const u = await authorizedUser(c, req);
+      need(Buffer.isBuffer(req.body) && req.body.length > 0, "Vui lòng chọn ảnh hợp đồng.");
+      const mime = String(req.is([...PHOTO_MIME_TYPES]));
+      let note = "";
+      try {
+        note = decodeURIComponent(text(req.header("x-contract-note"))).slice(0, 1000);
+      } catch {}
+      const result = await scanRentalContract(c, u.id, {
+        text: note,
+        imageBuffer: req.body,
+        mime,
+      });
+      res.json(result);
+    },
+  );
+
+  app.post(
+    "/api/ai/vision-fill/:target",
+    async (req, _res, next) => {
+      await authorizedUser(c, req);
+      const target = param(req, "target");
+      need(target === "listing" || target === "pass", "Loại mục cần điền không hợp lệ.");
+      need(req.is([...PHOTO_MIME_TYPES]), "Chỉ nhận ảnh JPEG, PNG hoặc WebP.", 415);
+      next();
+    },
+    express.raw({ type: [...PHOTO_MIME_TYPES], limit: PHOTO_MAX_BYTES, inflate: false }),
+    async (req, res) => {
+      const u = await authorizedUser(c, req);
+      const target = param(req, "target");
+      need(Buffer.isBuffer(req.body) && req.body.length > 0, "Vui lòng chọn một tấm ảnh.");
+      const mime = String(req.is([...PHOTO_MIME_TYPES]));
+      let note = "";
+      try {
+        note = decodeURIComponent(text(req.header("x-photo-note"))).slice(0, 200);
+      } catch {}
+      const draft =
+        target === "listing"
+          ? await visionFillListing(c, u.id, req.body, mime, note)
+          : await visionFillPass(c, u.id, req.body, mime, note);
+      need(draft, "Không đọc được ảnh. Hãy thử ảnh JPEG, PNG hoặc WebP rõ nét hơn.");
+      res.json(draft);
+    },
+  );
+
+  app.post(
+    "/api/media/:owner_type/:owner_id",
+    async (req, _res, next) => {
+      await authorizedUser(c, req);
+      const ownerType = param(req, "owner_type");
+      need(ownerType === "listing" || ownerType === "pass", "Loại ảnh không hợp lệ.");
+      need(req.is([...PHOTO_MIME_TYPES]), "Chỉ nhận ảnh JPEG, PNG hoặc WebP.", 415);
+      next();
+    },
+    express.raw({ type: [...PHOTO_MIME_TYPES], limit: PHOTO_MAX_BYTES, inflate: false }),
+    async (req, res) => {
+      const u = await authorizedUser(c, req);
+      const ownerType = param(req, "owner_type") as "listing" | "pass";
+      const ownerId = param(req, "owner_id");
+      need(Buffer.isBuffer(req.body) && req.body.length > 0, "Vui lòng chọn ảnh để tải lên.");
+      const mime = String(req.is([...PHOTO_MIME_TYPES]));
+      const prepared = await prepareMarketplacePhoto(req.body, mime);
+      need(prepared, "Ảnh không hợp lệ hoặc quá dung lượng cho phép.");
+      const photoId = await c.write(async (tx) => {
+        const ownerRow =
+          ownerType === "listing"
+            ? await tx.get<{ user_id: string }>("SELECT user_id FROM room_listings WHERE id=?", ownerId)
+            : await tx.get<{ user_id: string }>("SELECT user_id FROM pass_items WHERE id=?", ownerId);
+        need(ownerRow, "Không tìm thấy tin tương ứng.", 404);
+        need(ownerRow.user_id === u.id, "Bạn không có quyền thêm ảnh cho tin này.", 403);
+        const existingCount = await tx.count(
+          "SELECT COUNT(*) FROM media_photos WHERE owner_type=? AND owner_id=?",
+          ownerType,
+          ownerId,
+        );
+        need(existingCount < 3, "Mỗi tin chỉ lưu tối đa 3 ảnh.");
+        const id = uid();
+        await tx.run(
+          "INSERT INTO media_photos(id,owner_type,owner_id,user_id,mime,data,created) VALUES(?,?,?,?,?,?,?)",
+          id,
+          ownerType,
+          ownerId,
+          u.id,
+          prepared.mime,
+          prepared.data,
+          now(),
+        );
+        return id;
+      });
+      res.status(201).json({ ok: true, id: photoId, url: `/api/media/${photoId}` });
+    },
+  );
+
+  app.get("/api/media/:photo_id", async (req, res) => {
+    const row = await c.get<{ mime: string; data: Uint8Array }>(
+      "SELECT mime,data FROM media_photos WHERE id=?",
+      param(req, "photo_id"),
+    );
+    if (!row) {
+      res.status(404).json({ detail: "Không tìm thấy ảnh." });
+      return;
+    }
+    res.setHeader("Content-Type", row.mime || "image/jpeg");
+    res.setHeader("Cache-Control", "public, max-age=604800, immutable");
+    res.send(Buffer.from(row.data));
+  });
+
+  userRoute("delete", "/media/:photo_id", async (u, req) => {
+    const photoId = param(req, "photo_id");
+    await c.write(async (tx) => {
+      const row = await tx.get<{ user_id: string }>(
+        "SELECT user_id FROM media_photos WHERE id=?",
+        photoId,
+      );
+      need(row, "Không tìm thấy ảnh.", 404);
+      need(row.user_id === u.id || Boolean(u.is_admin), "Bạn không có quyền xóa ảnh này.", 403);
+      await tx.run("DELETE FROM media_photos WHERE id=?", photoId);
+    });
+    return { ok: true };
   });
 
   userRoute("post", "/ai/:task", async (u, req) => {
@@ -1874,6 +2052,15 @@ export function createHttpApp(
     return user && !user.banned ? user : null;
   }
 
+  async function loadOwnerPhotos(ownerType: "listing" | "pass", ownerId: string): Promise<string[]> {
+    const rows = await c.all<{ id: string }>(
+      "SELECT id FROM media_photos WHERE owner_type=? AND owner_id=? ORDER BY created ASC LIMIT 3",
+      ownerType,
+      ownerId,
+    );
+    return rows.map((r) => `/api/media/${r.id}`);
+  }
+
   async function enrichListing(row: ListingRow, risk?: RoomListing["risk"]): Promise<RoomListing> {
     const specRow = await c.get<RoomListingSpecsRow>(
       "SELECT * FROM room_listing_specs WHERE listing_id=?",
@@ -1881,12 +2068,14 @@ export function createHttpApp(
     );
     const specs = hydrateRoomSpecs(specRow);
     const meta = computeListingMeta(row.price, specs);
+    const photos = await loadOwnerPhotos("listing", row.id);
     return {
       ...roomListing(row),
       ...(risk ? { risk } : {}),
       ...(specs ? { specs } : {}),
       estimated_monthly_total: meta.estimated_monthly_total,
       missing_to_ask: meta.missing_to_ask,
+      ...(photos.length ? { photos } : {}),
     };
   }
 
@@ -2234,8 +2423,14 @@ export function createHttpApp(
       query, query,
       offset,
     );
+    const items = await Promise.all(
+      rows.slice(0, 24).map(async (row) => {
+        const photos = await loadOwnerPhotos("pass", row.id);
+        return { ...toPublicPassItem(row), ...(photos.length ? { photos } : {}) };
+      }),
+    );
     return {
-      items: rows.slice(0, 24).map(toPublicPassItem),
+      items,
       has_more: rows.length > 24,
     };
   });
@@ -2265,8 +2460,10 @@ export function createHttpApp(
            WHERE pi.item_id=? ORDER BY pi.created DESC LIMIT 20`,
           row.id,
         );
+        const photos = await loadOwnerPhotos("pass", row.id);
         return {
           ...toPublicPassItem(row),
+          ...(photos.length ? { photos } : {}),
           inquiries: inquiries.map((inq): PassInquiry => {
             const r = riskRules(inq.message);
             return {
@@ -2300,6 +2497,8 @@ export function createHttpApp(
     need(row, "Tin pass đồ không tồn tại hoặc đã gỡ.", 404);
     const isOwner = Boolean(viewer && viewer.id === row.user_id);
     const item = toPublicPassItem(row);
+    const photos = await loadOwnerPhotos("pass", row.id);
+    if (photos.length) item.photos = photos;
     if (isOwner) {
       const inquiries = await c.all<{
         id: string;
@@ -3715,6 +3914,291 @@ export function createHttpApp(
     ),
   }));
 
+  async function listHouseholdCheckins(houseId: string, userId: string, otherId: string) {
+    const rows = await c.all<{
+      id: string;
+      kind: CheckinKind;
+      status: "open" | "resolved";
+      trigger_note: string;
+      summary: string | null;
+      proposals: string | null;
+      created: number;
+      updated: number;
+    }>(
+      "SELECT id,kind,status,trigger_note,summary,proposals,created,updated FROM household_checkins WHERE household_id=? ORDER BY created DESC LIMIT 12",
+      houseId,
+    );
+    return Promise.all(
+      rows.map(async (row) => {
+        const ansRows = await c.all<{ user_id: string; mood: number; issues: string; note: string }>(
+          "SELECT user_id,mood,issues,note FROM household_checkin_answers WHERE checkin_id=?",
+          row.id,
+        );
+        const mine = ansRows.find((a) => a.user_id === userId);
+        const other = ansRows.find((a) => a.user_id === otherId);
+        let proposals: Array<{ topic: string; clause: string; detail: string }> = [];
+        if (row.proposals) {
+          try {
+            const parsed = JSON.parse(row.proposals);
+            if (Array.isArray(parsed)) proposals = parsed;
+          } catch {}
+        }
+        return {
+          id: row.id,
+          kind: row.kind,
+          status: row.status,
+          trigger_note: row.trigger_note,
+          my_answer: mine
+            ? {
+                mood: mine.mood,
+                issues: (() => {
+                  try {
+                    const p = JSON.parse(mine.issues);
+                    return Array.isArray(p) ? p : [];
+                  } catch {
+                    return [];
+                  }
+                })(),
+                note: mine.note,
+              }
+            : null,
+          other_answered: Boolean(other),
+          summary: row.status === "resolved" ? row.summary : null,
+          proposals: row.status === "resolved" ? proposals : [],
+          created: row.created,
+          updated: row.updated,
+        };
+      }),
+    );
+  }
+
+  userRoute("post", "/households/direct-invite", async (u, req) => {
+    const roomName = text(body(req).room_name).trim().slice(0, 80);
+    const code = randomBytes(6).toString("hex").toUpperCase();
+    const ts = now();
+    const expires = ts + 7 * DAY;
+    await c.write(async (tx) => {
+      await tx.run("DELETE FROM household_join_codes WHERE expires<=?", ts);
+      await tx.run(
+        "INSERT INTO household_join_codes(code,creator_id,room_name,created,expires) VALUES(?,?,?,?,?)",
+        code,
+        u.id,
+        roomName,
+        ts,
+        expires,
+      );
+    });
+    return { code, url: `/?join-house=${code}`, expires };
+  });
+
+  userRoute("post", "/households/join/:code", async (u, req) => {
+    const code = param(req, "code").trim().toUpperCase();
+    return c.write(async (tx) => {
+      const row = await tx.get<{
+        code: string;
+        creator_id: string;
+        room_name: string;
+        expires: number;
+        used_by: string | null;
+        household_id: string | null;
+      }>("SELECT * FROM household_join_codes WHERE code=?", code);
+      need(row, "Liên kết mời phòng không tồn tại.", 404);
+      need(row.expires > now(), "Liên kết mời phòng đã hết hạn.", 410);
+      need(row.creator_id !== u.id, "Bạn không thể tự tham gia liên kết của chính mình.");
+      if (row.used_by === u.id && row.household_id) {
+        return { ok: true, id: row.household_id };
+      }
+      need(!row.used_by, "Liên kết mời phòng này đã được sử dụng.", 409);
+      need(!(await blocked(tx, u.id, row.creator_id)), "Không thể kết nối tài khoản này.", 403);
+      const creator = await tx.get<{ name: string }>("SELECT name FROM users WHERE id=?", row.creator_id);
+      need(creator, "Không tìm thấy người mời.", 404);
+
+      const ts = now();
+      // Reuse any invite between the two users or insert a fresh accepted invite
+      const existingInvite = await tx.get<{ id: string }>(
+        "SELECT id FROM invites WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?) ORDER BY created DESC LIMIT 1",
+        row.creator_id,
+        u.id,
+        u.id,
+        row.creator_id,
+      );
+      let inviteId = existingInvite?.id;
+      if (inviteId) {
+        await tx.run("UPDATE invites SET status='accepted',updated=? WHERE id=?", ts, inviteId);
+      } else {
+        inviteId = uid();
+        await tx.run(
+          "INSERT INTO invites(id,from_id,to_id,status,created,updated) VALUES(?,?,?,'accepted',?,?)",
+          inviteId,
+          row.creator_id,
+          u.id,
+          ts,
+          ts,
+        );
+      }
+      const existingHouse = await tx.get<{ id: string }>(
+        "SELECT id FROM households WHERE invite_id=?",
+        inviteId,
+      );
+      let houseId = existingHouse?.id;
+      if (!houseId) {
+        houseId = uid();
+        const title = row.room_name || `Phòng của ${creator.name} & ${u.name}`;
+        await tx.run(
+          "INSERT INTO households(id,invite_id,name,created) VALUES(?,?,?,?)",
+          houseId,
+          inviteId,
+          title.slice(0, 80),
+          ts,
+        );
+      }
+      await tx.run(
+        "UPDATE household_join_codes SET used_by=?,household_id=? WHERE code=?",
+        u.id,
+        houseId,
+        code,
+      );
+      return { ok: true, id: houseId };
+    });
+  });
+
+  userRoute("get", "/households/:house_id/checkins", async (u, req) => {
+    const house = await houseFor(c, param(req, "house_id"), u.id);
+    const otherId = house.from_id === u.id ? house.to_id : house.from_id;
+    return { checkins: await listHouseholdCheckins(house.id, u.id, otherId) };
+  });
+
+  userRoute("post", "/households/:house_id/checkins", async (u, req) => {
+    const house = await houseFor(c, param(req, "house_id"), u.id);
+    need(!house.archived, "Nhà này đã đóng.", 409);
+    const data = body(req);
+    const kind = text(data.kind || "day7") as CheckinKind;
+    need((CHECKIN_KINDS as readonly string[]).includes(kind), "Loại check-in không hợp lệ.");
+    const triggerNote = text(data.trigger_note).trim().slice(0, 200);
+    const id = uid();
+    const ts = now();
+    await c.write(async (tx) => {
+      const openCount = await tx.count(
+        "SELECT COUNT(*) FROM household_checkins WHERE household_id=? AND status='open'",
+        house.id,
+      );
+      need(openCount < 2, "Hiện đang có phiên check-in chưa hoàn tất. Hãy trả lời phiên đang mở trước.", 409);
+      await tx.run(
+        "INSERT INTO household_checkins(id,household_id,kind,status,trigger_note,created,updated) VALUES(?,?,?,'open',?,?,?)",
+        id,
+        house.id,
+        kind,
+        triggerNote,
+        ts,
+        ts,
+      );
+    });
+    return { ok: true, id };
+  });
+
+  userRoute("post", "/households/:house_id/checkins/:checkin_id/answer", async (u, req) => {
+    const house = await houseFor(c, param(req, "house_id"), u.id);
+    need(!house.archived, "Nhà này đã đóng.", 409);
+    const checkinId = param(req, "checkin_id");
+    const data = body(req);
+    const mood = integer(data.mood, -1);
+    need(mood >= 1 && mood <= 5, "Chọn mức độ thoải mái từ 1 đến 5.");
+    const allowedIssueIds = new Set<string>(CHECKIN_ISSUES.map((x) => x.id));
+    const issues = Array.isArray(data.issues)
+      ? Array.from(
+          new Set(
+            data.issues
+              .filter((x): x is string => typeof x === "string")
+              .filter((x) => allowedIssueIds.has(x)),
+          ),
+        )
+      : [];
+    const note = text(data.note).trim().slice(0, 400);
+
+    const checkin = await c.get<{
+      id: string;
+      kind: CheckinKind;
+      status: string;
+      trigger_note: string;
+    }>(
+      "SELECT id,kind,status,trigger_note FROM household_checkins WHERE id=? AND household_id=?",
+      checkinId,
+      house.id,
+    );
+    need(checkin, "Không tìm thấy phiên check-in.", 404);
+    need(checkin.status === "open", "Phiên check-in này đã tổng hợp xong.", 409);
+
+    const ts = now();
+    await c.run(
+      `INSERT INTO household_checkin_answers(checkin_id,user_id,mood,issues,note,created)
+       VALUES(?,?,?,?,?,?)
+       ON CONFLICT(checkin_id,user_id) DO UPDATE SET mood=excluded.mood,issues=excluded.issues,note=excluded.note,created=excluded.created`,
+      checkinId,
+      u.id,
+      mood,
+      JSON.stringify(issues),
+      note,
+      ts,
+    );
+
+    const answers = await c.all<{ user_id: string; mood: number; issues: string; note: string }>(
+      "SELECT user_id,mood,issues,note FROM household_checkin_answers WHERE checkin_id=?",
+      checkinId,
+    );
+
+    if (answers.length >= 2) {
+      const parseIssues = (raw: string) => {
+        try {
+          const p = JSON.parse(raw);
+          return Array.isArray(p) ? p.filter((x): x is string => typeof x === "string") : [];
+        } catch {
+          return [];
+        }
+      };
+      const existingAgreements = (
+        await c.all<{ title: string }>("SELECT title FROM agreements WHERE household_id=?", house.id)
+      ).map((r) => r.title);
+      const mediated = await mediateCheckin(c, u.id, {
+        kind: checkin.kind,
+        triggerNote: checkin.trigger_note,
+        existingAgreements,
+        answerA: { mood: answers[0].mood, issues: parseIssues(answers[0].issues), note: answers[0].note },
+        answerB: { mood: answers[1].mood, issues: parseIssues(answers[1].issues), note: answers[1].note },
+      });
+      await c.run(
+        "UPDATE household_checkins SET status='resolved',summary=?,proposals=?,source=?,updated=? WHERE id=?",
+        mediated.summary,
+        JSON.stringify(mediated.proposals),
+        mediated.source,
+        now(),
+        checkinId,
+      );
+      return { ok: true, resolved: true, summary: mediated.summary, proposals: mediated.proposals };
+    }
+
+    return { ok: true, resolved: false };
+  });
+
+  userRoute("post", "/households/:house_id/checkins/:checkin_id/apply-clause", async (u, req) => {
+    const house = await houseFor(c, param(req, "house_id"), u.id);
+    need(!house.archived, "Nhà này đã đóng.", 409);
+    const data = body(req);
+    const topic = text(data.topic).trim().slice(0, 50);
+    const clause = text(data.clause).trim().slice(0, 180);
+    need(clause.length >= 6, "Nội dung điều khoản chưa hợp lệ.");
+    const title = topic ? `${topic}: ${clause}` : clause;
+    const id = uid();
+    await c.run(
+      "INSERT INTO agreements(id,household_id,author_id,title,created) VALUES(?,?,?,?,?)",
+      id,
+      house.id,
+      u.id,
+      title.slice(0, 220),
+      now(),
+    );
+    return { ok: true, id };
+  });
+
   userRoute("get", "/households/:house_id", async (u, req) => {
     const house = await houseFor(c, param(req, "house_id"), u.id);
     const expenses = await c.all<Expense>(
@@ -3745,6 +4229,7 @@ export function createHttpApp(
       : null;
     const checkin7 = moveInDate ? addDays(moveInDate, 7) : null;
     const checkin30 = moveInDate ? addDays(moveInDate, 30) : null;
+    const checkins = await listHouseholdCheckins(house.id, u.id, otherId);
 
     return {
       house,
@@ -3761,6 +4246,7 @@ export function createHttpApp(
         checkin7,
         checkin30,
       },
+      checkins,
     };
   });
 

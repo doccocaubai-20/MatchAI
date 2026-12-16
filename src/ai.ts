@@ -263,10 +263,16 @@ export function scrubPII(text: string): { text: string; removed: string[] } {
   return { text: result, removed: Array.from(removedSet) };
 }
 
+export type ModelImagePart = {
+  mimeType: string;
+  data: string; // base64 without data: prefix
+};
+
 export type ModelOptions<T> = {
   task: string;
   system: string;
   payload: unknown;
+  images?: ModelImagePart[];
   schema?: object;
   maxOutputTokens?: number;
   validate?: (data: unknown) => T | null;
@@ -333,6 +339,19 @@ export async function callModel<T = string>(
       typeof options.payload === "string"
         ? options.payload
         : JSON.stringify(options.payload);
+    const userParts: Array<
+      | { text: string }
+      | { inlineData: { mimeType: string; data: string } }
+    > = [{ text: payloadText }];
+    if (options.images?.length) {
+      for (const img of options.images.slice(0, 2)) {
+        if (img.mimeType && img.data) {
+          userParts.push({
+            inlineData: { mimeType: img.mimeType, data: img.data },
+          });
+        }
+      }
+    }
 
     const request = () =>
       fetch(url, {
@@ -347,7 +366,7 @@ export async function callModel<T = string>(
           contents: [
             {
               role: "user",
-              parts: [{ text: payloadText }],
+              parts: userParts,
             },
           ],
           generationConfig,

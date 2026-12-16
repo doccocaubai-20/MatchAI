@@ -42,6 +42,7 @@ export interface LandingHandlers {
   onAuth: (mode: "login" | "register") => void;
   onListings: () => void;
   onPassMarket: () => void;
+  onQuickSearch?: (scope: "listings" | "pass" | "discover", query: string) => void;
   onPrivacy: () => void;
   onHome: () => void;
 }
@@ -424,7 +425,6 @@ export function renderTryResults(): string {
               <div class="lp-sample-name-row">
                 <strong>${esc(p.name)}</strong>
                 ${p.verified ? `<span class="verified-tick" title="Xác minh sinh viên">${ico(CHECK_CIRCLE_SVG, 14)}</span>` : ""}
-                <span class="lp-sample-badge">Bản xem thử</span>
               </div>
               <small>${esc(p.school)} · ${esc(p.area)} · ${p.age} tuổi</small>
             </div>
@@ -500,7 +500,7 @@ export function renderJourneyScreen(step: 0 | 1 | 2): string {
           </div>
         </div>
       </article>
-      <p class="lp-ui-caption">Khung hiển thị hồ sơ ${esc(linh.name)} dành cho ${esc(vy.name)} trong trang Khám phá (Bản xem thử).</p>
+      <p class="lp-ui-caption">Khung hiển thị hồ sơ ${esc(linh.name)} dành cho ${esc(vy.name)} trong trang Khám phá.</p>
     </div>`;
   }
 
@@ -711,10 +711,20 @@ export function renderLandingPage(): string {
             <p class="lp-kicker">Hà Đông · Thanh Xuân · Cầu Giấy</p>
             <h1>Ở ghép đỡ lệch pha,<br>tìm phòng khỏi mù mờ.</h1>
             <p class="lp-hero-lead">So kỹ giờ ngủ, điều hòa, dọn dẹp và ranh giới hai chiều trước khi đặt cọc. Kèm bảng tin tìm trọ rõ điện nước và chợ pass đồ sinh viên quanh khu bạn ở.</p>
+            <form id="lp-quick-search" class="lp-quick-search" aria-label="Tìm nhanh phòng trọ, đồ pass hoặc bạn ở ghép">
+              <div class="lp-qs-tabs" role="tablist">
+                <button type="button" class="lp-qs-tab is-active" data-action="lp-qs-scope" data-scope="listings">Tìm phòng trọ</button>
+                <button type="button" class="lp-qs-tab" data-action="lp-qs-scope" data-scope="pass">Chợ Pass đồ</button>
+                <button type="button" class="lp-qs-tab" data-action="lp-qs-scope" data-scope="discover">Tìm bạn ở ghép</button>
+              </div>
+              <div class="lp-qs-row">
+                <input type="search" name="q" maxlength="120" placeholder="Ví dụ: Mỗ Lao dưới 2tr5, gần Kiến Trúc, có điều hòa...">
+                <button type="submit" class="btn btn-primary">Tìm ngay</button>
+              </div>
+            </form>
             <div class="lp-hero-ctas">
-              <a href="/?register=1" class="btn btn-primary lp-cta-main" data-action="go-auth" data-mode="register">Tạo hồ sơ tìm bạn ${ico(ARROW_SVG, 16)}</a>
-              <a href="/?tin=all" class="btn btn-outline lp-cta-sub" data-page="listings">Tìm trọ &amp; Ở ghép</a>
-              <a href="/?pass-do=all" class="btn btn-ghost lp-cta-sub" data-page="pass-market">Chợ Pass đồ →</a>
+              <a href="/?register=1" class="btn btn-outline lp-cta-sub" data-action="go-auth" data-mode="register">Tạo hồ sơ tìm bạn ${ico(ARROW_SVG, 15)}</a>
+              <a href="/?tin=all" class="btn btn-ghost lp-cta-sub" data-page="listings">Xem tất cả tin phòng →</a>
             </div>
           </div>
 
@@ -726,10 +736,9 @@ export function renderLandingPage(): string {
               </picture>
             </div>
 
-            <aside class="lp-hero-card" aria-label="Thẻ hồ sơ minh họa">
+            <aside class="lp-hero-card" aria-label="Ví dụ thẻ tương thích">
               <div class="lp-hero-card-top">
                 <div>
-                  <span class="lp-sample-badge">Bản xem thử</span>
                   <div class="lp-hero-card-name">${esc(HERO_FEATURED.name)} · ${HERO_FEATURED.age}t · ${esc(HERO_FEATURED.area)}</div>
                 </div>
                 <div class="lp-hero-score">
@@ -740,7 +749,7 @@ export function renderLandingPage(): string {
               <dl class="lp-hero-card-facts">
                 <div><dt>Ngân sách</dt><dd>${fmtMoneyK(HERO_FEATURED.budgetMin)} – ${fmtMoneyK(HERO_FEATURED.budgetMax)}</dd></div>
                 <div><dt>Giờ nghỉ</dt><dd>${esc(HERO_FEATURED.sleepHours)}</dd></div>
-                <div><dt>Cần trao đổi</dt><dd>${esc(HERO_FEATURED.discussTopic)}</dd></div>
+                <div><dt>Nên trao đổi</dt><dd>${esc(HERO_FEATURED.discussTopic)}</dd></div>
               </dl>
             </aside>
           </div>
@@ -748,10 +757,9 @@ export function renderLandingPage(): string {
 
         <!-- Thanh thử lọc ngay dưới hero -->
         <div class="lp-container">
-          <section class="lp-try-panel" id="thu-loc" aria-label="Thử lọc hồ sơ mẫu">
+          <section class="lp-try-panel" id="thu-loc" aria-label="Xem nhanh mức tương thích theo khu vực">
             <div class="lp-try-controls">
               <div class="lp-try-title-wrap">
-                <span class="lp-sample-badge">Bản xem thử</span>
                 <h2>Thử chọn khu vực và mức ngân sách</h2>
               </div>
               <div class="lp-try-inputs">
@@ -878,41 +886,7 @@ export function renderLandingPage(): string {
         </div>
       </section>
 
-      <!-- 04 · TRỢ LÝ AI CÓ MỘT DEMO RIÊNG -->
-      <section class="lp-assistant-demo lp-section-reveal" id="tro-ly-demo" aria-labelledby="lp-ai-heading">
-        <div class="lp-container lp-ai-layout">
-          <div class="lp-ai-intro">
-            <h2 id="lp-ai-heading">Trợ lý hỏi đáp và soạn thảo ngay trong luồng tìm bạn</h2>
-            <p>Bấm một câu hỏi mẫu để xem trợ lý lọc hồ sơ, trích dẫn tài liệu hay soạn bản nháp cần bạn xác nhận.</p>
-            <div class="lp-ai-prompts" aria-label="Câu hỏi mẫu cho trợ lý">
-              ${DEMO_PROMPTS.map(
-                (item) => `<button type="button" class="lp-ai-prompt-btn ${landingState.demoHistory.at(-1) === item.key ? "is-active" : ""}" data-action="lp-demo-prompt" data-prompt="${item.key}">${esc(item.label)}</button>`,
-              ).join("")}
-            </div>
-            <p class="lp-demo-disclaimer">Đây là bản minh họa tương tác. Các nút trong demo chỉ cập nhật trạng thái xem thử; luồng gửi tin và kết nối thật nằm trong ứng dụng sau đăng nhập.</p>
-          </div>
-
-          <div class="lp-ai-window" role="region" aria-label="Demo Trợ lý RoommateMatch">
-            <div class="assistant-panel-header">
-              <div class="assistant-header-info">
-                <div class="assistant-avatar">${ico(SPARK_SVG, 18)}</div>
-                <div>
-                  <div class="assistant-title">Trợ lý RoommateMatch</div>
-                  <div class="assistant-sub"><span class="assistant-dot-live"></span> Bản minh họa · Không gửi dữ liệu thật</div>
-                </div>
-              </div>
-              <span class="lp-demo-pill">Xem thử</span>
-            </div>
-            <div class="lp-ai-feed" id="lp-demo-feed" aria-live="polite">${renderDemoFeed()}</div>
-            <div class="lp-ai-foot">
-              <span>Muốn dùng trợ lý với hồ sơ và lượt mời thật của bạn?</span>
-              <a href="/?register=1" class="lp-ai-login-link" data-action="go-auth" data-mode="register">Tạo tài khoản hoặc đăng nhập ${ico(ARROW_SVG, 14)}</a>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 05 · KẾT TRANG & FAQ -->
+      <!-- 04 · KẾT TRANG & FAQ -->
       <section class="lp-closing lp-section-reveal" aria-labelledby="lp-closing-heading">
         <div class="lp-container">
           <div class="lp-closing-banner" style="background-image:url('${CLOSING_LQIP}')">
@@ -980,7 +954,7 @@ export function renderPrivacyPage(): string {
         <a href="/" class="btn btn-outline btn-sm" data-action="lp-home">← Về trang giới thiệu</a>
         <div class="eyebrow" style="margin-top:20px">THÔNG BÁO DỮ LIỆU CÁ NHÂN</div>
         <h1>Quyền riêng tư tại RoommateMatch</h1>
-        <p class="muted">Tóm tắt cách RoommateMatch xử lý dữ liệu trong bản thử nghiệm hiện tại (theo tài liệu <code>docs/THONG_BAO_DU_LIEU.md</code>).</p>
+        <p class="muted">Cách RoommateMatch bảo vệ thông tin cá nhân và quyền kiểm soát dữ liệu của bạn.</p>
         <div class="lp-privacy-sections">
           <section class="panel">
             <h2>1. Tài khoản và thông tin công khai</h2>
@@ -1198,6 +1172,27 @@ export function bindLandingBehaviors(
       if (toggle) toggle.innerHTML = ico(MENU_SVG, 20);
       return;
     }
+    if (action === "lp-qs-scope") {
+      event.preventDefault();
+      event.stopPropagation();
+      const scope = trigger.dataset.scope;
+      const form = pageEl.querySelector<HTMLFormElement>("#lp-quick-search");
+      if (!form || !scope) return;
+      form.dataset.scope = scope;
+      form.querySelectorAll<HTMLButtonElement>("[data-action='lp-qs-scope']").forEach((btn) => {
+        btn.classList.toggle("is-active", btn.dataset.scope === scope);
+      });
+      const input = form.querySelector<HTMLInputElement>('input[name="q"]');
+      if (input) {
+        input.placeholder =
+          scope === "pass"
+            ? "Ví dụ: tủ lạnh mini dưới 2tr, bàn học Hà Đông, đồ tặng 0đ..."
+            : scope === "discover"
+              ? "Ví dụ: Hà Đông dưới 2tr5, ngủ trước 23h, sinh viên Kiến Trúc..."
+              : "Ví dụ: Mỗ Lao dưới 2tr5, gần Kiến Trúc, có điều hòa...";
+      }
+      return;
+    }
     if (action === "lp-select-area") {
       event.stopPropagation();
       const area = trigger.dataset.area as LandingArea | undefined;
@@ -1259,6 +1254,25 @@ export function bindLandingBehaviors(
       landingState.demoDraftStatus = "pending";
       refreshDemoFeed(rootEl);
       pageEl.querySelector<HTMLTextAreaElement>("#lp-demo-draft-textarea")?.focus();
+    }
+  });
+
+  // Quick-search submit directly from Landing Hero
+  pageEl.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || form.id !== "lp-quick-search") return;
+    event.preventDefault();
+    event.stopPropagation();
+    const scope = (form.dataset.scope as "listings" | "pass" | "discover") || "listings";
+    const query = (form.querySelector<HTMLInputElement>('input[name="q"]')?.value ?? "").trim();
+    if (handlers.onQuickSearch) {
+      handlers.onQuickSearch(scope, query);
+    } else if (scope === "pass") {
+      handlers.onPassMarket();
+    } else if (scope === "listings") {
+      handlers.onListings();
+    } else {
+      handlers.onAuth("register");
     }
   });
 

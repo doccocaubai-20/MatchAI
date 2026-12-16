@@ -280,4 +280,46 @@ CREATE TABLE IF NOT EXISTS pass_inquiries(
   created INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_pass_inquiries_item ON pass_inquiries(item_id, created);
+CREATE TABLE IF NOT EXISTS media_photos(
+  id TEXT PRIMARY KEY,
+  owner_type TEXT NOT NULL CHECK(owner_type IN ('listing','pass')),
+  owner_id TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  mime TEXT NOT NULL,
+  data BLOB NOT NULL,
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_media_photos_owner ON media_photos(owner_type, owner_id, created);
+CREATE TABLE IF NOT EXISTS household_checkins(
+  id TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('day7','day30','change')),
+  status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','resolved')),
+  trigger_note TEXT NOT NULL DEFAULT '',
+  summary TEXT,
+  proposals TEXT,
+  source TEXT,
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_household_checkins_house ON household_checkins(household_id, created);
+CREATE TABLE IF NOT EXISTS household_checkin_answers(
+  checkin_id TEXT NOT NULL REFERENCES household_checkins(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  mood INTEGER NOT NULL CHECK(mood BETWEEN 1 AND 5),
+  issues TEXT NOT NULL DEFAULT '[]',
+  note TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL,
+  PRIMARY KEY(checkin_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS household_join_codes(
+  code TEXT PRIMARY KEY,
+  creator_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  room_name TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL,
+  expires INTEGER NOT NULL,
+  used_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  household_id TEXT REFERENCES households(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_household_join_creator ON household_join_codes(creator_id, created);
 `;

@@ -47,6 +47,7 @@ export interface PassItem {
   inquiry_count?: number;
   inquiries?: PassInquiry[];
   my_inquiries?: PassInquiry[];
+  photos?: string[];
 }
 export interface RiskInfo {
   level: "low" | "medium" | "high";
@@ -68,6 +69,7 @@ export interface RoomListing {
   specs?: RoomListingSpecs;
   estimated_monthly_total?: number;
   missing_to_ask?: string[];
+  photos?: string[];
 }
 type Ratings = Record<Habit, number>;
 export type Plan = "basic" | "advance" | "premium" | "landlord";
@@ -352,7 +354,7 @@ export interface ApiResponses {
       profile_matches: number;
     })[];
   };
-  "/discover": { profiles: Match[]; total: number };
+  "/discover": { profiles: Match[]; total: number; what_if?: DiscoverWhatIfOption[] };
   "/invites": { invites: Invite[] };
   "/messages": {
     messages: (Identified & {
@@ -375,6 +377,7 @@ export interface ApiResponses {
     total: number;
     balance: number;
     move_in: MoveInStatus;
+    checkins?: HouseholdCheckinDto[];
   };
   "/referrals": {
     code: string;
@@ -439,6 +442,96 @@ export interface ApiResponses {
     tip: string;
     source: "model" | "rules";
   };
+  "/ai/smart-search": SmartSearchResponse;
+  "/ai/contract-scan": ContractScanResponse;
+  "/ai/vision-listing": VisionListingDraftDto;
+  "/ai/vision-pass": VisionPassDraftDto;
+  "/households/direct-invite": { code: string; url: string; expires: number };
+  "/households/checkins": { checkins: HouseholdCheckinDto[] };
+}
+
+export interface DiscoverWhatIfOption {
+  id: string;
+  label: string;
+  added_count: number;
+  action: {
+    type: "filter" | "profile_nudge";
+    area?: string;
+    max_budget?: number;
+    field?: string;
+  };
+}
+
+export interface SmartSearchResponse {
+  filters: {
+    area?: string;
+    max_budget?: number;
+    max_price?: number;
+    listing_type?: RoomListingType | "";
+    category?: PassCategory | "";
+    free_only?: boolean;
+    verified?: boolean;
+    q?: string;
+  };
+  chips: string[];
+  summary: string;
+}
+
+export interface ContractFlagDto {
+  level: "high" | "medium" | "ok";
+  title: string;
+  detail: string;
+  ask: string;
+}
+
+export interface ContractScanResponse {
+  overall_level: "safe" | "caution" | "warning";
+  summary: string;
+  flags: ContractFlagDto[];
+  questions: string[];
+  removed_pii: string[];
+  source: "model" | "rules";
+}
+
+export interface VisionListingDraftDto {
+  title: string;
+  room_style: string;
+  amenities: string[];
+  description: string;
+  tip: string;
+  source: "model" | "rules";
+}
+
+export interface VisionPassDraftDto {
+  title: string;
+  category: PassCategory;
+  condition: PassCondition;
+  suggested_min: number;
+  suggested_max: number;
+  description: string;
+  tip: string;
+  source: "model" | "rules";
+}
+
+export type CheckinKind = "day7" | "day30" | "change";
+
+export interface CheckinProposalDto {
+  topic: string;
+  clause: string;
+  detail: string;
+}
+
+export interface HouseholdCheckinDto {
+  id: string;
+  kind: CheckinKind;
+  status: "open" | "resolved";
+  trigger_note: string;
+  my_answer: { mood: number; issues: string[]; note: string } | null;
+  other_answered: boolean;
+  summary: string | null;
+  proposals: CheckinProposalDto[];
+  created: number;
+  updated: number;
 }
 
 export interface ExtractedHabits {
