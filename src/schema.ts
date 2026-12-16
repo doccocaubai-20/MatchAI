@@ -322,4 +322,36 @@ CREATE TABLE IF NOT EXISTS household_join_codes(
   household_id TEXT REFERENCES households(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS idx_household_join_creator ON household_join_codes(creator_id, created);
+CREATE TABLE IF NOT EXISTS pilot_access_codes(
+  id TEXT PRIMARY KEY,
+  code_hash TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL DEFAULT '',
+  area TEXT NOT NULL DEFAULT 'Hà Đông',
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+  expires INTEGER,
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pilot_access_codes_active ON pilot_access_codes(active, created);
+CREATE TABLE IF NOT EXISTS pilot_participants(
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  access_code_id TEXT NOT NULL REFERENCES pilot_access_codes(id),
+  consent_status TEXT NOT NULL CHECK(consent_status IN ('accepted','declined','withdrawn')),
+  consent_at INTEGER NOT NULL,
+  first_accepted_at INTEGER,
+  withdrawn_at INTEGER,
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pilot_participants_consent ON pilot_participants(consent_status, updated);
+CREATE TABLE IF NOT EXISTS pilot_events(
+  id TEXT PRIMARY KEY,
+  event_name TEXT NOT NULL CHECK(length(trim(event_name)) > 0),
+  user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+  access_code_id TEXT REFERENCES pilot_access_codes(id) ON DELETE SET NULL,
+  metadata TEXT NOT NULL DEFAULT '{}',
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pilot_events_name ON pilot_events(event_name, created);
+CREATE INDEX IF NOT EXISTS idx_pilot_events_user ON pilot_events(user_id, created);
 `;

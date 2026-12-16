@@ -43,6 +43,14 @@ import {
 import { localQueries, type Database, type Queries } from "./queries.js";
 import { scrubPII, suggest, traitLabels, type Assistance } from "./ai.js";
 import { extractProfile } from "./profile-extract.js";
+import {
+  createPilotAccessCode,
+  getPilotStatus,
+  listConsentedPilotParticipants,
+  openPilotInvite,
+  PILOT_DEFAULT_AREA,
+  recordPilotConsent,
+} from "./pilot.js";
 import { evaluateListingRisk, riskRules, type ListingRiskEvaluation } from "./risk.js";
 import { draftRoomListing } from "./assistant-listings.js";
 import { assistantHelpPage } from "./assistant-knowledge.js";
@@ -5119,6 +5127,114 @@ export function createHttpApp(
         }))
         .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
       return { total, reasons, enough: true };
+    },
+    true,
+  );
+
+  route("post", "/pilot/invite/check", async (req, res) => {
+    res.set("Referrer-Policy", "no-referrer");
+    const data = body(req);
+    need(
+      typeof data.invite_code === "string",
+      "Mã mời thử nghiệm không hợp lệ.",
+      422,
+    );
+    const token = sessionToken(req);
+    const user = token
+      ? await c.get<{ id: string }>(
+          "SELECT u.id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>? AND u.banned=0",
+          digest(token),
+          now(),
+        )
+      : undefined;
+    const invite = await openPilotInvite(c, data.invite_code, user?.id ?? null);
+    need(invite, "Liên kết mời thử nghiệm không hợp lệ hoặc đã hết hạn.", 404);
+    return invite;
+  });
+
+  userRoute("get", "/pilot/status", async (u) => {
+    return getPilotStatus(c, u.id);
+  });
+
+  userRoute("post", "/pilot/consent", async (u, req) => {
+    const data = body(req);
+    need(
+      typeof data.consent === "boolean",
+      "Trạng thái đồng ý phải là giá trị đúng hoặc sai.",
+      422,
+    );
+    need(
+      data.invite_code === undefined || typeof data.invite_code === "string",
+      "Mã mời thử nghiệm không hợp lệ.",
+      422,
+    );
+    const outcome = await recordPilotConsent(c, {
+      userId: u.id,
+      consent: data.consent,
+      inviteCode: data.invite_code,
+    });
+    if (!outcome.ok) {
+      if (outcome.code === "invalid_code") {
+        throw new HttpError(
+          404,
+          "Liên kết mời thử nghiệm không hợp lệ hoặc đã hết hạn.",
+        );
+      }
+      throw new HttpError(400, "Vui lòng cung cấp mã mời thử nghiệm hợp lệ.");
+    }
+    return outcome.status;
+  });
+
+  userRoute(
+    "post",
+    "/admin/pilot/codes",
+    async (admin, req) => {
+      const data = req.body === undefined ? {} : body(req);
+      need(
+        data.label === undefined ||
+          (typeof data.label === "string" && [...data.label.trim()].length <= 120),
+        "Nhãn mã mời tối đa 120 ký tự.",
+        422,
+      );
+      const area =
+        data.area === undefined ? PILOT_DEFAULT_AREA : text(data.area).trim();
+      need(
+        data.area === undefined ||
+          (typeof data.area === "string" && [...area].length >= 2 && [...area].length <= 50),
+        "Khu vực mặc định không hợp lệ.",
+        422,
+      );
+      let expiresInDays: number | null | undefined = undefined;
+      if (data.expires_in_days !== undefined) {
+        if (data.expires_in_days === null) {
+          expiresInDays = null;
+        } else {
+          need(
+            typeof data.expires_in_days === "number" &&
+              Number.isSafeInteger(data.expires_in_days) &&
+              data.expires_in_days >= 1 &&
+              data.expires_in_days <= 365,
+            "Thời hạn mã mời phải từ 1 đến 365 ngày.",
+            422,
+          );
+          expiresInDays = data.expires_in_days;
+        }
+      }
+      return createPilotAccessCode(c, admin.id, {
+        label: data.label,
+        area,
+        expiresInDays,
+      });
+    },
+    true,
+  );
+
+  userRoute(
+    "get",
+    "/admin/pilot/participants",
+    async () => {
+      const participants = await listConsentedPilotParticipants(c);
+      return { participants, total: participants.length };
     },
     true,
   );
