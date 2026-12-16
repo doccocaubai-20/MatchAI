@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { now, uid } from "./db.js";
 import { HABITS, type Ratings, type Tolerances } from "./matching.js";
 import type { Database, Queries } from "./queries.js";
@@ -40,12 +40,15 @@ export const PILOT_PUBLIC_NOTICE = {
 } as const;
 
 export type PilotConsentStatus = "accepted" | "declined" | "withdrawn";
+export type PilotAbVariant = "A" | "B";
+export type PilotMatchBucket = "zero" | "one" | "two_or_more";
 export type PilotEventName =
   | "invite_opened"
   | "consent_accepted"
   | "consent_declined"
   | "consent_withdrawn"
-  | "profile_completed";
+  | "profile_completed"
+  | "suggestions_viewed";
 
 export interface PilotAccessCodeRow {
   id: string;
@@ -151,6 +154,58 @@ export interface PilotAdminMatch {
   admin_note: string;
   display_order: number;
   created_by: string | null;
+  created: number;
+  updated: number;
+}
+
+export interface PilotSuggestionCandidate {
+  user_id: string;
+  name: string;
+  housing_status: PilotHousingStatus;
+  move_in_days: number;
+  budget_min: number;
+  budget_max: number;
+  area: PilotArea;
+  habits: Ratings;
+  tolerances: Tolerances;
+  gender: PilotGender;
+  preferred_gender: PilotPreferredGender;
+  smoking: boolean;
+  no_smoking: boolean;
+  pets: boolean;
+  no_pets: boolean;
+  must_have_note: string;
+  school: string;
+  bio: string;
+}
+
+export interface PilotSuggestionExplanation {
+  fit_points: string;
+  difference_notes: string;
+  suggested_question: string;
+}
+
+export interface PilotSuggestionItem {
+  match_id: string;
+  candidate: PilotSuggestionCandidate;
+  explanation?: PilotSuggestionExplanation;
+}
+
+export interface PilotSuggestionsResponse {
+  match_bucket: PilotMatchBucket;
+  match_count: number;
+  ab_eligible: boolean;
+  variant: PilotAbVariant | null;
+  suggestions: PilotSuggestionItem[];
+  disclosure?: string;
+}
+
+export interface PilotShortageReason {
+  user_id: string;
+  name: string;
+  area: PilotArea;
+  reason: string;
+  updated_by: string | null;
   created: number;
   updated: number;
 }
@@ -1284,6 +1339,300 @@ export async function deleteAdminPilotMatch(
 ): Promise<boolean> {
   return db.write(async (tx) => {
     const result = await tx.run("DELETE FROM pilot_matches WHERE id=?", matchId);
+    return Number(result.changes) > 0;
+  });
+}
+
+interface PilotSuggestionJoinRow {
+  match_id: string;
+  candidate_id: string;
+  candidate_name: string;
+  housing_status: PilotHousingStatus;
+  move_in_days: number;
+  budget_min: number;
+  budget_max: number;
+  area: PilotArea;
+  habits: string;
+  tolerances: string;
+  gender: PilotGender;
+  preferred_gender: PilotPreferredGender;
+  smoking: number;
+  no_smoking: number;
+  pets: number;
+  no_pets: number;
+  must_have_note: string;
+  school: string;
+  bio: string;
+  fit_points: string;
+  difference_notes: string;
+  suggested_question: string;
+}
+
+export type PilotSuggestionsOutcome =
+  | { ok: true; data: PilotSuggestionsResponse }
+  | { ok: false; code: "not_consented" | "profile_incomplete" };
+
+export async function getPilotSuggestions(
+  db: Database,
+  userId: string,
+): Promise<PilotSuggestionsOutcome> {
+  const timestamp = now();
+  return db.write(async (tx) => {
+    const participant = await tx.get<{
+      consent_status: PilotConsentStatus;
+      access_code_id: string;
+    }>(
+      `SELECT pp.consent_status, pp.access_code_id
+       FROM pilot_participants pp
+       JOIN users u ON u.id=pp.user_id
+       WHERE pp.user_id=? AND u.banned=0`,
+      userId,
+    );
+    if (!participant || participant.consent_status !== "accepted") {
+      return { ok: false, code: "not_consented" };
+    }
+
+    const ownProfile = await tx.get<{
+      profile_complete: number;
+      created: number;
+    }>(
+      "SELECT profile_complete, created FROM pilot_profiles WHERE user_id=?",
+      userId,
+    );
+    if (!ownProfile || !ownProfile.profile_complete) {
+      return { ok: false, code: "profile_incomplete" };
+    }
+
+    const rows = await tx.all<PilotSuggestionJoinRow>(
+      `SELECT m.id AS match_id, m.candidate_id, u2.name AS candidate_name,
+              pr2.housing_status, pr2.move_in_days, pr2.budget_min, pr2.budget_max, pr2.area,
+              pr2.habits, pr2.tolerances, pr2.gender, pr2.preferred_gender,
+              pr2.smoking, pr2.no_smoking, pr2.pets, pr2.no_pets,
+              pr2.must_have_note, pr2.school, pr2.bio,
+              m.fit_points, m.difference_notes, m.suggested_question
+       FROM pilot_matches m
+       JOIN users u2 ON u2.id=m.candidate_id
+       JOIN pilot_participants pp2 ON pp2.user_id=m.candidate_id
+       JOIN pilot_profiles pr2 ON pr2.user_id=m.candidate_id
+       WHERE m.participant_id=?
+         AND u2.banned=0 AND pp2.consent_status='accepted' AND pr2.profile_complete=1
+         AND m.created >= ? AND m.created >= pr2.created
+       ORDER BY m.display_order ASC, m.created ASC, m.id ASC`,
+      userId,
+      ownProfile.created,
+    );
+
+    const matchCount = rows.length;
+    const matchBucket: PilotMatchBucket =
+      matchCount === 0 ? "zero" : matchCount === 1 ? "one" : "two_or_more";
+    const abEligible = matchCount >= 2;
+
+    let activeVariant: PilotAbVariant | null = null;
+    if (abEligible) {
+      const existingAssignment = await tx.get<{ variant: PilotAbVariant }>(
+        "SELECT variant FROM pilot_ab_assignments WHERE user_id=?",
+        userId,
+      );
+      if (existingAssignment) {
+        activeVariant = existingAssignment.variant;
+      } else {
+        const counts = await tx.get<{ count_a: number | null; count_b: number | null }>(
+          `SELECT
+             COALESCE(SUM(CASE WHEN variant='A' THEN 1 ELSE 0 END), 0) AS count_a,
+             COALESCE(SUM(CASE WHEN variant='B' THEN 1 ELSE 0 END), 0) AS count_b
+           FROM pilot_ab_assignments`,
+        );
+        const countA = Number(counts?.count_a ?? 0);
+        const countB = Number(counts?.count_b ?? 0);
+        const chosen: PilotAbVariant =
+          countA < countB
+            ? "A"
+            : countB < countA
+              ? "B"
+              : randomInt(0, 2) === 0
+                ? "A"
+                : "B";
+        await tx.run(
+          "INSERT OR IGNORE INTO pilot_ab_assignments(user_id, variant, assigned_at) VALUES(?,?,?)",
+          userId,
+          chosen,
+          timestamp,
+        );
+        const committed = await tx.get<{ variant: PilotAbVariant }>(
+          "SELECT variant FROM pilot_ab_assignments WHERE user_id=?",
+          userId,
+        );
+        activeVariant = committed?.variant ?? chosen;
+      }
+    }
+
+    await recordPilotEvent(tx, {
+      eventName: "suggestions_viewed",
+      userId,
+      accessCodeId: participant.access_code_id,
+      metadata: {
+        match_bucket: matchBucket,
+        match_count: matchCount,
+        ab_eligible: abEligible,
+        variant: activeVariant,
+      },
+      timestamp,
+    });
+
+    const selected = rows.slice(0, 2);
+    const includeExplanation = abEligible && activeVariant === "B";
+    const suggestions: PilotSuggestionItem[] = selected.map((row) => {
+      const item: PilotSuggestionItem = {
+        match_id: row.match_id,
+        candidate: {
+          user_id: row.candidate_id,
+          name: row.candidate_name,
+          housing_status: row.housing_status,
+          move_in_days: row.move_in_days,
+          budget_min: row.budget_min,
+          budget_max: row.budget_max,
+          area: row.area,
+          habits: JSON.parse(row.habits) as Ratings,
+          tolerances: JSON.parse(row.tolerances) as Tolerances,
+          gender: row.gender,
+          preferred_gender: row.preferred_gender,
+          smoking: Boolean(row.smoking),
+          no_smoking: Boolean(row.no_smoking),
+          pets: Boolean(row.pets),
+          no_pets: Boolean(row.no_pets),
+          must_have_note: row.must_have_note,
+          school: row.school,
+          bio: row.bio,
+        },
+      };
+      if (includeExplanation) {
+        item.explanation = {
+          fit_points: row.fit_points,
+          difference_notes: row.difference_notes,
+          suggested_question: row.suggested_question,
+        };
+      }
+      return item;
+    });
+
+    const response: PilotSuggestionsResponse = {
+      match_bucket: matchBucket,
+      match_count: matchCount,
+      ab_eligible: abEligible,
+      variant: activeVariant,
+      suggestions,
+    };
+    if (includeExplanation) {
+      response.disclosure = PILOT_PUBLIC_NOTICE.disclosure;
+    }
+
+    return { ok: true, data: response };
+  });
+}
+
+export type PilotShortageSaveOutcome =
+  | { ok: true; shortage_reason: PilotShortageReason }
+  | { ok: false; code: "ineligible_member" | "enough_matches" };
+
+export async function upsertAdminPilotShortageReason(
+  db: Database,
+  adminUserId: string,
+  targetUserId: string,
+  reason: string,
+): Promise<PilotShortageSaveOutcome> {
+  const timestamp = now();
+  const cleanReason = reason.trim();
+  return db.write(async (tx) => {
+    const member = await findEligiblePilotMember(tx, targetUserId);
+    if (!member) {
+      return { ok: false, code: "ineligible_member" };
+    }
+
+    const validMatchCount = await tx.count(
+      `SELECT COUNT(*)
+       FROM pilot_matches m
+       JOIN users u2 ON u2.id=m.candidate_id
+       JOIN pilot_participants pp2 ON pp2.user_id=m.candidate_id
+       JOIN pilot_profiles pr2 ON pr2.user_id=m.candidate_id
+       WHERE m.participant_id=?
+         AND u2.banned=0 AND pp2.consent_status='accepted' AND pr2.profile_complete=1
+         AND m.created >= ? AND m.created >= pr2.created`,
+      targetUserId,
+      member.profile_created,
+    );
+    if (validMatchCount >= 2) {
+      return { ok: false, code: "enough_matches" };
+    }
+
+    const existing = await tx.get<{ created: number }>(
+      "SELECT created FROM pilot_shortage_notes WHERE user_id=?",
+      targetUserId,
+    );
+    const createdAt = existing ? existing.created : timestamp;
+    if (existing) {
+      await tx.run(
+        `UPDATE pilot_shortage_notes
+         SET reason=?, updated_by=?, updated=?
+         WHERE user_id=?`,
+        cleanReason,
+        adminUserId,
+        timestamp,
+        targetUserId,
+      );
+    } else {
+      await tx.run(
+        `INSERT INTO pilot_shortage_notes(user_id, reason, updated_by, created, updated)
+         VALUES(?,?,?,?,?)`,
+        targetUserId,
+        cleanReason,
+        adminUserId,
+        createdAt,
+        timestamp,
+      );
+    }
+
+    return {
+      ok: true,
+      shortage_reason: {
+        user_id: member.user_id,
+        name: member.name,
+        area: member.area,
+        reason: cleanReason,
+        updated_by: adminUserId,
+        created: createdAt,
+        updated: timestamp,
+      },
+    };
+  });
+}
+
+export async function listAdminPilotShortageReasons(
+  q: Queries,
+  targetUserId?: string,
+): Promise<PilotShortageReason[]> {
+  const filter = targetUserId?.trim();
+  const sql = `SELECT sn.user_id, u.name, pr.area, sn.reason, sn.updated_by, sn.created, sn.updated
+     FROM pilot_shortage_notes sn
+     JOIN users u ON u.id=sn.user_id
+     JOIN pilot_participants pp ON pp.user_id=sn.user_id
+     JOIN pilot_profiles pr ON pr.user_id=sn.user_id
+     WHERE u.banned=0 AND pp.consent_status='accepted' AND pr.profile_complete=1
+       ${filter ? "AND sn.user_id=?" : ""}
+     ORDER BY sn.updated DESC, sn.user_id ASC`;
+  return filter
+    ? q.all<PilotShortageReason>(sql, filter)
+    : q.all<PilotShortageReason>(sql);
+}
+
+export async function deleteAdminPilotShortageReason(
+  db: Database,
+  targetUserId: string,
+): Promise<boolean> {
+  return db.write(async (tx) => {
+    const result = await tx.run(
+      "DELETE FROM pilot_shortage_notes WHERE user_id=?",
+      targetUserId,
+    );
     return Number(result.changes) > 0;
   });
 }

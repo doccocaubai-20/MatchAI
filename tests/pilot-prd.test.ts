@@ -667,12 +667,20 @@ test("Pilot additive schema works idempotently with initializeCloudSchema on in-
     await initializeCloudSchema(client);
     const tables = await client.execute(
       `SELECT name FROM sqlite_master
-       WHERE type='table' AND name IN ('pilot_access_codes','pilot_participants','pilot_profiles','pilot_matches','pilot_events')
+       WHERE type='table' AND name IN ('pilot_access_codes','pilot_participants','pilot_profiles','pilot_matches','pilot_ab_assignments','pilot_shortage_notes','pilot_events')
        ORDER BY name ASC`,
     );
     assert.deepEqual(
       tables.rows.map((r) => r.name),
-      ["pilot_access_codes", "pilot_events", "pilot_matches", "pilot_participants", "pilot_profiles"],
+      [
+        "pilot_ab_assignments",
+        "pilot_access_codes",
+        "pilot_events",
+        "pilot_matches",
+        "pilot_participants",
+        "pilot_profiles",
+        "pilot_shortage_notes",
+      ],
     );
     const cols = await client.execute("PRAGMA table_info(pilot_participants)");
     const colNames = cols.rows.map((r) => String(r.name));
@@ -1455,5 +1463,381 @@ test("Pilot manual matches: withdrawal and ban hide/block matches; isolation fro
     `/admin/pilot/matches/${matchBC.match.id}`,
     { fit_points: "a", difference_notes: "b", suggested_question: "c" },
     409,
+  );
+});
+
+type SuggestionsPayload = {
+  match_bucket: "zero" | "one" | "two_or_more";
+  match_count: number;
+  ab_eligible: boolean;
+  variant: "A" | "B" | null;
+  disclosure?: string;
+  suggestions: {
+    match_id: string;
+    candidate: Record<string, unknown>;
+    explanation?: {
+      fit_points: string;
+      difference_notes: string;
+      suggested_question: string;
+    };
+  }[];
+};
+
+test("Pilot suggestions: auth/consent/profile gates, 0 and 1 match buckets, and admin-only shortage reasons", async (t) => {
+  const { database, session } = await setup(t);
+  const guest = session();
+  const admin = session();
+  const userMain = session();
+  const userPending = session();
+  const userDeclined = session();
+  const userNoProfile = session();
+  const userBanned = session();
+  const cand1 = session();
+  const cand2 = session();
+
+  const adminMe = await register(admin, "Admin Suggest Gate", "admin-sg-gate");
+  database.run("UPDATE users SET is_admin=1 WHERE id=?", adminMe.user.id);
+  const mainMe = await register(userMain, "An Xem Goi Y", "sg-main");
+  await register(userPending, "Chua Dong Y SG", "sg-pending");
+  await register(userDeclined, "Tu Choi SG", "sg-declined");
+  await register(userNoProfile, "Chua Hoan Tat SG", "sg-noprof");
+  const bannedMe = await register(userBanned, "Bi Khoa SG", "sg-banned");
+  const c1Me = await register(cand1, "Ung Vien Mot", "sg-c1");
+  const c2Me = await register(cand2, "Ung Vien Hai", "sg-c2");
+
+  const { code } = await admin<{ code: string }>("POST", "/admin/pilot/codes", {
+    label: "Dot 3b Gate",
+  });
+
+  // Guest blocked (401) on suggestions and shortage reasons.
+  await guest("GET", "/pilot/suggestions", undefined, 401);
+  await guest("GET", "/admin/pilot/shortage-reasons", undefined, 401);
+  await guest("PUT", `/admin/pilot/shortage-reasons/${mainMe.user.id}`, { reason: "test" }, 401);
+  await guest("DELETE", `/admin/pilot/shortage-reasons/${mainMe.user.id}`, undefined, 401);
+
+  // Non-admin blocked (403) on shortage reasons.
+  await userMain("GET", "/admin/pilot/shortage-reasons", undefined, 403);
+  await userMain("PUT", `/admin/pilot/shortage-reasons/${mainMe.user.id}`, { reason: "test" }, 403);
+  await userMain("DELETE", `/admin/pilot/shortage-reasons/${mainMe.user.id}`, undefined, 403);
+
+  // Pending, declined, incomplete profile, and banned users are blocked from viewing suggestions.
+  await userPending("GET", "/pilot/suggestions", undefined, 403);
+  await userDeclined("POST", "/pilot/consent", { invite_code: code, consent: false });
+  await userDeclined("GET", "/pilot/suggestions", undefined, 403);
+  await userNoProfile("POST", "/pilot/consent", { invite_code: code, consent: true });
+  await userNoProfile("GET", "/pilot/suggestions", undefined, 400);
+
+  await userBanned("POST", "/pilot/consent", { invite_code: code, consent: true });
+  await userBanned("PUT", "/pilot/profile", samplePilotProfile({ area: "Hà Đông" }));
+  database.run("UPDATE users SET banned=1 WHERE id=?", bannedMe.user.id);
+  await userBanned("GET", "/pilot/suggestions", undefined, 403);
+
+  // No suggestions_viewed event was logged for any rejected call.
+  assert.equal(
+    database.count("SELECT COUNT(*) FROM pilot_events WHERE event_name='suggestions_viewed'"),
+    0,
+  );
+
+  // Prepare eligible main user + 2 candidates.
+  for (const sess of [userMain, cand1, cand2]) {
+    await sess("POST", "/pilot/consent", { invite_code: code, consent: true });
+    await sess("PUT", "/pilot/profile", samplePilotProfile({ area: "Hà Đông" }));
+  }
+
+  // 0 matches: returns zero bucket and creates NO A/B assignment.
+  const zeroRes = await userMain<SuggestionsPayload>("GET", "/pilot/suggestions");
+  assert.equal(zeroRes.match_bucket, "zero");
+  assert.equal(zeroRes.match_count, 0);
+  assert.equal(zeroRes.ab_eligible, false);
+  assert.equal(zeroRes.variant, null);
+  assert.deepEqual(zeroRes.suggestions, []);
+  assert(!("disclosure" in zeroRes));
+  assert.equal(database.count("SELECT COUNT(*) FROM pilot_ab_assignments"), 0);
+
+  // Admin records internal shortage reason; user never sees it in /pilot/suggestions.
+  const secretShortageReason = "Noi-bo-chua-du-ho-so-cung-khung-gia-3b";
+  await admin("PUT", `/admin/pilot/shortage-reasons/${mainMe.user.id}`, { reason: "  " }, 422);
+  const savedReason = await admin<{ shortage_reason: { user_id: string; reason: string } }>(
+    "PUT",
+    `/admin/pilot/shortage-reasons/${mainMe.user.id}`,
+    { reason: secretShortageReason },
+  );
+  assert.equal(savedReason.shortage_reason.user_id, mainMe.user.id);
+  assert.equal(savedReason.shortage_reason.reason, secretShortageReason);
+
+  const reasonList = await admin<{ reasons: Record<string, unknown>[]; total: number }>(
+    "GET",
+    `/admin/pilot/shortage-reasons?user_id=${mainMe.user.id}`,
+  );
+  assert.equal(reasonList.total, 1);
+  assert(!JSON.stringify(reasonList).includes("@pilot.test"));
+  assert(!("email" in reasonList.reasons[0]));
+
+  // 1 match: user can view 1 basic candidate, still NO A/B assignment, NO explanation, NO shortage reason.
+  await admin(
+    "POST",
+    "/admin/pilot/matches",
+    sampleManualMatch(mainMe.user.id, c1Me.user.id, {
+      fit_points: "Fit-one-match-hidden",
+      admin_note: "Admin-note-one-match-hidden",
+    }),
+  );
+  const oneRes = await userMain<SuggestionsPayload>("GET", "/pilot/suggestions");
+  assert.equal(oneRes.match_bucket, "one");
+  assert.equal(oneRes.match_count, 1);
+  assert.equal(oneRes.ab_eligible, false);
+  assert.equal(oneRes.variant, null);
+  assert.equal(oneRes.suggestions.length, 1);
+  assert.equal(oneRes.suggestions[0].candidate.user_id, c1Me.user.id);
+  assert(!("explanation" in oneRes.suggestions[0]));
+  assert(!("disclosure" in oneRes));
+  assert.equal(database.count("SELECT COUNT(*) FROM pilot_ab_assignments"), 0);
+
+  const oneJson = JSON.stringify(oneRes);
+  for (const forbidden of [
+    secretShortageReason,
+    "shortage_reason",
+    "Fit-one-match-hidden",
+    "Admin-note-one-match-hidden",
+    "fit_points",
+    "difference_notes",
+    "suggested_question",
+    "admin_note",
+    "@pilot.test",
+    "email",
+  ]) {
+    assert(!oneJson.includes(forbidden), `Unexpected internal/PII text in 1-match response: ${forbidden}`);
+  }
+
+  // Once user reaches 2 matches, admin cannot write a new shortage reason (409), and can delete the old note.
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(mainMe.user.id, c2Me.user.id));
+  await admin(
+    "PUT",
+    `/admin/pilot/shortage-reasons/${mainMe.user.id}`,
+    { reason: "Should be blocked now" },
+    409,
+  );
+  await admin("DELETE", `/admin/pilot/shortage-reasons/${mainMe.user.id}`);
+  await admin("DELETE", `/admin/pilot/shortage-reasons/${mainMe.user.id}`, undefined, 404);
+
+  // Verify profile_completed count for main user was NOT altered by viewing suggestions.
+  assert.equal(
+    database.count(
+      "SELECT COUNT(*) FROM pilot_events WHERE user_id=? AND event_name='profile_completed'",
+      mainMe.user.id,
+    ),
+    1,
+  );
+});
+
+test("Pilot A/B assignment: balanced 1:1 under concurrent batch, strict A vs B JSON contract, zero PII leak", async (t) => {
+  const { database, session } = await setup(t);
+  const admin = session();
+  const cand1 = session();
+  const cand2 = session();
+
+  const adminMe = await register(admin, "Admin AB Batch", "admin-ab-batch");
+  database.run("UPDATE users SET is_admin=1 WHERE id=?", adminMe.user.id);
+  const c1Me = await register(cand1, "Ung Vien A", "ab-cand-1");
+  const c2Me = await register(cand2, "Ung Vien B", "ab-cand-2");
+
+  const { code } = await admin<{ code: string }>("POST", "/admin/pilot/codes", {
+    label: "Dot 3b AB",
+  });
+  for (const sess of [cand1, cand2]) {
+    await sess("POST", "/pilot/consent", { invite_code: code, consent: true });
+    await sess("PUT", "/pilot/profile", samplePilotProfile({ area: "Hà Đông" }));
+  }
+
+  const fitSecret = "Diem-phu-hop-chi-ban-B-thay-101";
+  const diffSecret = "Diem-khac-biet-chi-ban-B-thay-202";
+  const questionSecret = "Cau-hoi-goi-y-chi-ban-B-thay-303";
+  const adminNoteSecret = "Ghi-chu-noi-bo-khong-bao-gio-tra-404";
+
+  const participants: { sess: Session; id: string }[] = [];
+  for (let i = 1; i <= 10; i++) {
+    const sess = session();
+    const me = await register(sess, `Sinh Vien AB ${i}`, `ab-user-${i}`);
+    await sess("POST", "/pilot/consent", { invite_code: code, consent: true });
+    await sess("PUT", "/pilot/profile", samplePilotProfile({ area: "Hà Đông" }));
+    await admin(
+      "POST",
+      "/admin/pilot/matches",
+      sampleManualMatch(me.user.id, c1Me.user.id, {
+        fit_points: fitSecret,
+        difference_notes: diffSecret,
+        suggested_question: questionSecret,
+        admin_note: adminNoteSecret,
+        display_order: 1,
+      }),
+    );
+    await admin(
+      "POST",
+      "/admin/pilot/matches",
+      sampleManualMatch(me.user.id, c2Me.user.id, {
+        fit_points: fitSecret,
+        difference_notes: diffSecret,
+        suggested_question: questionSecret,
+        admin_note: adminNoteSecret,
+        display_order: 2,
+      }),
+    );
+    participants.push({ sess, id: me.user.id });
+  }
+
+  // Concurrent requests across all 10 eligible participants.
+  const results = await Promise.all(
+    participants.map(({ sess }) => sess<SuggestionsPayload>("GET", "/pilot/suggestions")),
+  );
+
+  const counts = { A: 0, B: 0 };
+  let sampleA: SuggestionsPayload | undefined;
+  let sampleB: SuggestionsPayload | undefined;
+
+  for (const res of results) {
+    assert.equal(res.match_bucket, "two_or_more");
+    assert.equal(res.match_count, 2);
+    assert.equal(res.ab_eligible, true);
+    assert(res.variant === "A" || res.variant === "B");
+    assert.equal(res.suggestions.length, 2);
+    counts[res.variant]++;
+    if (res.variant === "A") sampleA ??= res;
+    if (res.variant === "B") sampleB ??= res;
+  }
+
+  // Strictly balanced within <= 1 (exact 5/5 for 10 participants).
+  assert.equal(counts.A + counts.B, 10);
+  assert(Math.abs(counts.A - counts.B) <= 1, `Imbalanced A/B: ${JSON.stringify(counts)}`);
+  assert(sampleA && sampleB);
+
+  // Version A must NOT contain any explanation fields or disclosure in JSON.
+  const aJson = JSON.stringify(sampleA);
+  assert(!("disclosure" in sampleA));
+  for (const s of sampleA.suggestions) {
+    assert(!("explanation" in s));
+  }
+  for (const forbidden of [
+    "explanation",
+    "fit_points",
+    "difference_notes",
+    "suggested_question",
+    fitSecret,
+    diffSecret,
+    questionSecret,
+    adminNoteSecret,
+    "admin_note",
+    "@pilot.test",
+    "email",
+    code,
+  ]) {
+    assert(!aJson.includes(forbidden), `Version A leaked forbidden content: ${forbidden}`);
+  }
+
+  // Version B MUST contain manual explanation fields and PRD transparency disclosure, with zero PII/internal fields.
+  assert(typeof sampleB.disclosure === "string" && sampleB.disclosure.includes("thủ công"));
+  for (const s of sampleB.suggestions) {
+    assert.deepEqual(s.explanation, {
+      fit_points: fitSecret,
+      difference_notes: diffSecret,
+      suggested_question: questionSecret,
+    });
+  }
+  const bJson = JSON.stringify(sampleB);
+  for (const forbidden of [adminNoteSecret, "admin_note", "@pilot.test", "email", code, "code_hash"]) {
+    assert(!bJson.includes(forbidden), `Version B leaked forbidden content: ${forbidden}`);
+  }
+
+  // suggestions_viewed events store ONLY minimal metadata (no explanation or profile content).
+  const viewedEvents = database.all<{ metadata: string }>(
+    "SELECT metadata FROM pilot_events WHERE event_name='suggestions_viewed'",
+  );
+  assert.equal(viewedEvents.length, 10);
+  const viewedJson = JSON.stringify(viewedEvents);
+  for (const leak of [fitSecret, diffSecret, questionSecret, adminNoteSecret, "Ung Vien A"]) {
+    assert(!viewedJson.includes(leak), `suggestions_viewed event leaked content: ${leak}`);
+  }
+});
+
+test("Pilot A/B immutability: same-user concurrency, 3rd match, drop below 2 (excluded), return to 2 (same variant)", async (t) => {
+  const { database, session } = await setup(t);
+  const admin = session();
+  const userU = session();
+  const c1 = session();
+  const c2 = session();
+  const c3 = session();
+  const c4 = session();
+
+  const adminMe = await register(admin, "Admin AB Persist", "admin-ab-persist");
+  database.run("UPDATE users SET is_admin=1 WHERE id=?", adminMe.user.id);
+  const uMe = await register(userU, "Nguoi Thu Co Dinh", "ab-persist-u");
+  const c1Me = await register(c1, "Ung Vien 1", "ab-p-c1");
+  const c2Me = await register(c2, "Ung Vien 2", "ab-p-c2");
+  const c3Me = await register(c3, "Ung Vien 3", "ab-p-c3");
+  const c4Me = await register(c4, "Ung Vien 4", "ab-p-c4");
+
+  const { code } = await admin<{ code: string }>("POST", "/admin/pilot/codes", {
+    label: "Dot 3b Persist",
+  });
+  for (const sess of [userU, c1, c2, c3, c4]) {
+    await sess("POST", "/pilot/consent", { invite_code: code, consent: true });
+    await sess("PUT", "/pilot/profile", samplePilotProfile({ area: "Hà Đông" }));
+  }
+
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(uMe.user.id, c1Me.user.id, { display_order: 1 }));
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(uMe.user.id, c2Me.user.id, { display_order: 2 }));
+
+  // 6 concurrent calls from the same user must assign a single immutable variant.
+  const concurrent = await Promise.all(
+    Array.from({ length: 6 }, () => userU<SuggestionsPayload>("GET", "/pilot/suggestions")),
+  );
+  const originalVariant = concurrent[0].variant;
+  assert(originalVariant === "A" || originalVariant === "B");
+  for (const res of concurrent) {
+    assert.equal(res.variant, originalVariant);
+    assert.equal(res.ab_eligible, true);
+  }
+  assert.equal(
+    database.count("SELECT COUNT(*) FROM pilot_ab_assignments WHERE user_id=?", uMe.user.id),
+    1,
+  );
+
+  // Adding a 3rd match keeps original variant and shows top 2 suggestions with match_count=3.
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(uMe.user.id, c3Me.user.id, { display_order: 3 }));
+  const threeRes = await userU<SuggestionsPayload>("GET", "/pilot/suggestions");
+  assert.equal(threeRes.match_bucket, "two_or_more");
+  assert.equal(threeRes.match_count, 3);
+  assert.equal(threeRes.suggestions.length, 2);
+  assert.equal(threeRes.variant, originalVariant);
+
+  // Drop valid matches to 1 via candidate 1 withdrawal + candidate 2 ban.
+  await c1("POST", "/pilot/consent", { consent: false });
+  database.run("UPDATE users SET banned=1 WHERE id=?", c2Me.user.id);
+
+  const droppedRes = await userU<SuggestionsPayload>("GET", "/pilot/suggestions");
+  assert.equal(droppedRes.match_bucket, "one");
+  assert.equal(droppedRes.match_count, 1);
+  assert.equal(droppedRes.ab_eligible, false);
+  assert.equal(droppedRes.variant, null);
+  assert.equal(droppedRes.suggestions.length, 1);
+  assert.equal(droppedRes.suggestions[0].candidate.user_id, c3Me.user.id);
+  assert(!("explanation" in droppedRes.suggestions[0]));
+
+  // Saved A/B assignment row is preserved in DB even while temporarily excluded (<2 matches).
+  const preservedRow = database.get<{ variant: string }>(
+    "SELECT variant FROM pilot_ab_assignments WHERE user_id=?",
+    uMe.user.id,
+  );
+  assert.equal(preservedRow?.variant, originalVariant);
+
+  // Return to 2 valid matches by adding C4 -> reuses the EXACT old variant without reassigning.
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(uMe.user.id, c4Me.user.id, { display_order: 4 }));
+  const restoredRes = await userU<SuggestionsPayload>("GET", "/pilot/suggestions");
+  assert.equal(restoredRes.match_bucket, "two_or_more");
+  assert.equal(restoredRes.match_count, 2);
+  assert.equal(restoredRes.ab_eligible, true);
+  assert.equal(restoredRes.variant, originalVariant);
+  assert.deepEqual(
+    restoredRes.suggestions.map((s) => s.candidate.user_id),
+    [c3Me.user.id, c4Me.user.id],
   );
 });

@@ -385,6 +385,19 @@ CREATE TABLE IF NOT EXISTS pilot_matches(
 );
 CREATE INDEX IF NOT EXISTS idx_pilot_matches_participant ON pilot_matches(participant_id, display_order, created);
 CREATE INDEX IF NOT EXISTS idx_pilot_matches_candidate ON pilot_matches(candidate_id, created);
+CREATE TABLE IF NOT EXISTS pilot_ab_assignments(
+  user_id TEXT PRIMARY KEY REFERENCES pilot_participants(user_id) ON DELETE CASCADE,
+  variant TEXT NOT NULL CHECK(variant IN ('A','B')),
+  assigned_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pilot_ab_variant ON pilot_ab_assignments(variant, assigned_at);
+CREATE TABLE IF NOT EXISTS pilot_shortage_notes(
+  user_id TEXT PRIMARY KEY REFERENCES pilot_profiles(user_id) ON DELETE CASCADE,
+  reason TEXT NOT NULL CHECK(length(trim(reason)) > 0),
+  updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS pilot_events(
   id TEXT PRIMARY KEY,
   event_name TEXT NOT NULL CHECK(length(trim(event_name)) > 0),

@@ -47,9 +47,12 @@ import {
   createAdminPilotMatch,
   createPilotAccessCode,
   deleteAdminPilotMatch,
+  deleteAdminPilotShortageReason,
   getOwnPilotProfile,
   getPilotStatus,
+  getPilotSuggestions,
   listAdminPilotMatches,
+  listAdminPilotShortageReasons,
   listConsentedPilotParticipants,
   listConsentedPilotProfiles,
   openPilotInvite,
@@ -58,6 +61,7 @@ import {
   recordPilotConsent,
   saveOwnPilotProfile,
   updateAdminPilotMatch,
+  upsertAdminPilotShortageReason,
   validatePilotMatchCreateInput,
   validatePilotMatchExplanationInput,
   validatePilotProfileInput,
@@ -5233,6 +5237,23 @@ export function createHttpApp(
     };
   });
 
+  userRoute("get", "/pilot/suggestions", async (u) => {
+    const outcome = await getPilotSuggestions(c, u.id);
+    if (!outcome.ok) {
+      if (outcome.code === "not_consented") {
+        throw new HttpError(
+          403,
+          "Bạn cần đồng ý hiển thị hồ sơ thử nghiệm trước khi xem gợi ý.",
+        );
+      }
+      throw new HttpError(
+        400,
+        "Vui lòng hoàn tất hồ sơ thử nghiệm trước khi xem gợi ý.",
+      );
+    }
+    return outcome.data;
+  });
+
   userRoute(
     "post",
     "/admin/pilot/codes",
@@ -5364,6 +5385,76 @@ export function createHttpApp(
       const deleted = await deleteAdminPilotMatch(c, id);
       need(deleted, "Không tìm thấy cặp ghép thử nghiệm.", 404);
       return { ok: true, id };
+    },
+    true,
+  );
+
+  userRoute(
+    "get",
+    "/admin/pilot/shortage-reasons",
+    async (_admin, req) => {
+      const userId =
+        req.query.user_id === undefined ? undefined : text(req.query.user_id).trim();
+      const reasons = await listAdminPilotShortageReasons(c, userId);
+      return { reasons, total: reasons.length };
+    },
+    true,
+  );
+
+  userRoute(
+    "put",
+    "/admin/pilot/shortage-reasons/:user_id",
+    async (admin, req) => {
+      const targetUserId = param(req, "user_id").trim();
+      need(
+        targetUserId.length > 0 && targetUserId.length <= 80,
+        "Mã người tham gia không hợp lệ.",
+        422,
+      );
+      const data = body(req);
+      need(
+        typeof data.reason === "string" &&
+          [...data.reason.trim()].length >= 1 &&
+          [...data.reason.trim()].length <= 400,
+        "Lý do thiếu lựa chọn cần từ 1 đến 400 ký tự.",
+        422,
+      );
+      const outcome = await upsertAdminPilotShortageReason(
+        c,
+        admin.id,
+        targetUserId,
+        data.reason,
+      );
+      if (!outcome.ok) {
+        if (outcome.code === "enough_matches") {
+          throw new HttpError(
+            409,
+            "Người tham gia hiện đã có từ 2 hồ sơ phù hợp, không cần ghi lý do thiếu lựa chọn.",
+          );
+        }
+        throw new HttpError(
+          404,
+          "Không tìm thấy hồ sơ thử nghiệm đủ điều kiện để ghi lý do.",
+        );
+      }
+      return { shortage_reason: outcome.shortage_reason };
+    },
+    true,
+  );
+
+  userRoute(
+    "delete",
+    "/admin/pilot/shortage-reasons/:user_id",
+    async (_admin, req) => {
+      const targetUserId = param(req, "user_id").trim();
+      need(
+        targetUserId.length > 0 && targetUserId.length <= 80,
+        "Mã người tham gia không hợp lệ.",
+        422,
+      );
+      const deleted = await deleteAdminPilotShortageReason(c, targetUserId);
+      need(deleted, "Không tìm thấy ghi chú lý do thiếu lựa chọn.", 404);
+      return { ok: true, user_id: targetUserId };
     },
     true,
   );
