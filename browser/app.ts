@@ -626,10 +626,18 @@ function skeletonCards(count = 4, gridClass = "") {
     <div class="skeleton-box" style="height:38px;margin-top:auto"></div>
   </article>`).join("")}</div>`;
 }
+function cleanPersonName(name: string) {
+  return String(name || "")
+    .replace(/^\[Demo\]\s*/i, "")
+    .replace(/\s*\(demo\)\s*$/i, "")
+    .trim() || String(name || "");
+}
+function isDemoName(name: string) {
+  return /^\[Demo\]\s*/i.test(name) || /\(demo\)\s*$/i.test(name);
+}
 function formatPersonName(name: string) {
-  const isDemo = /^\[Demo\]\s*/i.test(name);
-  const clean = name.replace(/^\[Demo\]\s*/i, "").trim() || name;
-  return `${esc(clean)}${isDemo ? `<span class="demo-tag" title="Hồ sơ mẫu minh họa">Mẫu</span>` : ""}`;
+  const clean = cleanPersonName(name);
+  return `<span class="person-name-text">${esc(clean)}</span>${isDemoName(name) ? `<span class="demo-tag" title="Hồ sơ mẫu minh họa">Mẫu</span>` : ""}`;
 }
 function scoreRingSvg(score: number, personId = "") {
   const clamped = Math.max(0, Math.min(100, Number(score) || 0));
@@ -1099,10 +1107,10 @@ const listingDate = (value: string) => value.split("-").reverse().join("/");
 
 function publicListingsShell(content: string) {
   return `<main class="public-listings"><header class="public-listings-header">
-    <a class="brand-line" href="/" data-action="go-landing"><span class="brand-symbol">${svg(svgPaths.home, 19)}</span>Roommate<span style="color:var(--brand)">Match</span></a>
-    <nav style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
-      <a href="/?tin=all" data-page="listings" style="font-size:13.5px;font-weight:650;color:${S.page === "listings" || S.page === "listing-detail" ? "var(--forest)" : "var(--text-muted)"}">Tìm trọ &amp; Ở ghép</a>
-      <a href="/?pass-do=all" data-page="pass-market" style="font-size:13.5px;font-weight:650;color:${S.page === "pass-market" || S.page === "pass-detail" ? "var(--forest)" : "var(--text-muted)"}">Chợ Pass đồ</a>
+    <a class="brand-line" href="/" data-action="go-landing"><span class="brand-symbol">${svg(svgPaths.home, 19)}</span><span class="brandname">Roommate<span>Match</span></span></a>
+    <nav style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <a href="/?tin=all" data-page="listings" style="font-size:13.5px;font-weight:600;color:${S.page === "listings" || S.page === "listing-detail" ? "var(--forest)" : "var(--text-muted)"}">Tìm trọ &amp; Ở ghép</a>
+      <a href="/?pass-do=all" data-page="pass-market" style="font-size:13.5px;font-weight:600;color:${S.page === "pass-market" || S.page === "pass-detail" ? "var(--forest)" : "var(--text-muted)"}">Chợ Pass đồ</a>
       <a href="/?register=1" data-action="go-register" class="btn btn-primary btn-sm" style="text-decoration:none">Tạo hồ sơ</a>
       ${button("listing-auth", "Đăng nhập", "btn btn-outline btn-sm")}
     </nav>
@@ -1244,7 +1252,7 @@ function listingDetailPage() {
     </div>` : ""}
   </div>`;
 
-  return `${hdr(`${listingTypeLabels[lt]} · ${listingKinds[item.kind]}`, esc(item.title), "Đăng bởi " + esc(item.author), back)}
+  return `${hdr(`${listingTypeLabels[lt]} · ${listingKinds[item.kind]}`, esc(item.title), "Đăng bởi " + esc(cleanPersonName(item.author)), back)}
     ${warningBanner}
     <section class="panel listing-detail-panel">${photoGalleryHtml(item.photos, false)}${listingFacts(item)}${specsSection}<h2>Mô tả chi tiết</h2>
       <p class="listing-description">${esc(item.description)}</p>
@@ -1378,7 +1386,7 @@ function passMarketPage() {
           </div>
           <div class="pass-meta-line">
             <span>Khu vực: <b>${esc(item.area)}</b></span>
-            <span>Đăng bởi: <b>${esc(item.author)}</b>${item.author_verified ? ` <span class="verified-tick" title="Đã xác minh sinh viên">${svg(svgPaths.checkCircle, 13)}</span>` : ""}</span>
+            <span>Đăng bởi: <b>${esc(cleanPersonName(item.author))}</b>${item.author_verified ? ` <span class="verified-tick" title="Đã xác minh sinh viên">${svg(svgPaths.checkCircle, 13)}</span>` : ""}</span>
           </div>
           <p class="pass-desc-snippet">${esc(item.description)}</p>
           <div class="pass-card-foot">
@@ -1437,7 +1445,7 @@ function passDetailPage() {
             ? '<p class="muted" style="margin:0">Món đồ này đã được pass xong.</p>'
             : `<form id="pass-inquire-form">
                 <div class="field" style="margin-bottom:10px">
-                  <label for="pass-inquire-msg">Lời nhắn gửi ${esc(item.author)}</label>
+                  <label for="pass-inquire-msg">Lời nhắn gửi ${esc(cleanPersonName(item.author))}</label>
                   <textarea id="pass-inquire-msg" name="message" rows="3" required minlength="4" maxlength="600" placeholder="Ví dụ: Bạn ơi món này còn không? Chiều mai tầm 18h mình qua xem trực tiếp được không?"></textarea>
                 </div>
                 <button type="submit" class="btn btn-primary btn-sm">Gửi lời nhắn hỏi mua</button>
@@ -1448,7 +1456,7 @@ function passDetailPage() {
         </div>`
       : `<div style="margin-top:16px">${button("pass-auth", "Đăng nhập để nhắn hỏi mua", "btn btn-primary")}</div>`;
 
-  return `${hdr(passCategoryLabels[item.category], esc(item.title), `Đăng bởi ${esc(item.author)} · ${esc(item.area)}`, back)}
+  return `${hdr(passCategoryLabels[item.category], esc(item.title), `Đăng bởi ${esc(cleanPersonName(item.author))} · ${esc(item.area)}`, back)}
     ${warningBanner}
     <section class="panel listing-detail-panel">
       ${photoGalleryHtml(item.photos, is_owner)}

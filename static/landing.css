@@ -574,7 +574,7 @@
 
 .lp-try-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
   gap: 14px;
 }
 
@@ -583,15 +583,16 @@
   flex-direction: column;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px;
-  border-radius: 15px;
-  background: var(--lp-surface-soft);
+  padding: 18px;
+  border-radius: 14px;
+  background: var(--lp-surface);
   border: 1px solid var(--lp-line);
   transition: border-color var(--lp-ease), transform var(--lp-ease);
 }
 
 .lp-sample-card:hover {
-  border-color: #b7cfc6;
+  border-color: var(--line, #d1d5db);
+  transform: translateY(-2px);
 }
 
 .lp-sample-top {
