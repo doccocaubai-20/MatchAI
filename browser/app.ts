@@ -926,10 +926,14 @@ function homePage() {
     primaryCta = button("go-profile", `Thiết lập hồ sơ ${svg(svgPaths.arrowRight, 15)}`, "btn btn-primary");
     secondaryCta = button("go-discover", "Xem danh sách", "btn btn-outline");
   } else if (!profile.active || expired) {
-    subtitle = "Hồ sơ của bạn hiện đang tạm ẩn khỏi danh sách tìm kiếm. Hãy bật lại để mọi người tìm thấy bạn.";
-    primaryCta = profile.active
-      ? button("renew", `${svg(svgPaths.check, 15)} Xác nhận vẫn đang tìm`, "btn btn-primary")
-      : button("go-profile", `Bật lại hồ sơ ${svg(svgPaths.arrowRight, 15)}`, "btn btn-primary");
+    subtitle = !profile.active
+      ? "Hồ sơ của bạn hiện đang tạm ẩn khỏi danh sách tìm kiếm. Bấm bật lại ngay để mọi người tìm thấy bạn."
+      : "Hồ sơ tạm ẩn sau 72 giờ chưa xác nhận. Bấm xác nhận để hiển thị trở lại ngay.";
+    primaryCta = button(
+      "renew",
+      `${svg(svgPaths.check, 15)} ${!profile.active ? "Bật lại hồ sơ ngay" : "Xác nhận vẫn đang tìm"}`,
+      "btn btn-primary",
+    );
     secondaryCta = button("go-discover", "Khám phá hồ sơ", "btn btn-outline");
   } else if (activeCount > 0) {
     subtitle = `Bạn có ${activityParts.join(" · ")} đang chờ phản hồi.`;
@@ -959,10 +963,10 @@ function homePage() {
             <span class="dash-status-pill warn">Đang tạm ẩn</span>
           </div>
           <div class="dash-status-body">
-            <h3>Hồ sơ tự ẩn sau 72 giờ</h3>
-            <p>Xác nhận lại để xuất hiện trở lại trong gợi ý của những người phù hợp.</p>
+            <h3>${!profile.active ? "Hồ sơ đang tạm ẩn" : "Hồ sơ tự ẩn sau 72 giờ"}</h3>
+            <p>${!profile.active ? "Bật hiển thị lại để xuất hiện trong gợi ý của những người phù hợp." : "Xác nhận lại để xuất hiện trở lại trong gợi ý của những người phù hợp."}</p>
           </div>
-          <div class="dash-tile-foot">${profile.active ? button("renew", `${svg(svgPaths.check, 14)} Vẫn đang tìm`, "btn btn-hero-light full") : button("go-profile", "Mở lại trong Hồ sơ", "btn btn-hero-light full")}</div>
+          <div class="dash-tile-foot">${button("renew", `${svg(svgPaths.check, 14)} ${!profile.active ? "Bật hiển thị ngay" : "Vẫn đang tìm"}`, "btn btn-hero-light full")}</div>
         </article>`
       : `<article class="dash-tile dash-tile-accent">
           <div class="bento-tile-head">
@@ -2467,6 +2471,19 @@ function profilePage() {
     bodyHtml = studentVerificationPanel();
   }
 
+  const isHiddenNow =
+    S.me.profile.profile_complete &&
+    (!S.me.profile.active || S.me.profile.confirmed <= Date.now() / 1000 - 72 * 3600);
+  const hiddenBanner = isHiddenNow
+    ? `<div class="panel" style="margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:var(--warning-surface);border-color:var(--warning-border)">
+        <div>
+          <strong style="color:var(--warning);font-size:14px">${!S.me.profile.active ? "Hồ sơ của bạn hiện đang tạm ẩn" : "Hồ sơ tạm ẩn sau 72 giờ chưa xác nhận"}</strong>
+          <p class="fsmall muted" style="margin:2px 0 0">Bật lại để mọi người tìm thấy hồ sơ của bạn trong Khám phá.</p>
+        </div>
+        ${button("renew", `${svg(svgPaths.check, 14)} Bật hiển thị ngay`, "btn btn-primary btn-sm")}
+      </div>`
+    : "";
+
   return `<div class="profile-header-bar">
       ${hdr("HỒ SƠ CÁ NHÂN", "Rõ thói quen, rõ ranh giới", "Hồ sơ chi tiết giúp gợi ý ghép đôi chính xác và trò chuyện đúng trọng tâm.", verifiedBadge)}
       <div class="profile-progress-card">
@@ -2480,9 +2497,10 @@ function profilePage() {
         ${tab !== "verification" ? '<button type="submit" form="profile-form" class="btn btn-primary btn-sm">✓ Lưu hồ sơ</button>' : ""}
       </div>
     </div>
+    ${hiddenBanner}
     <div class="profile-tabs-shell">
       <div class="profile-tabs" role="tablist" aria-label="Các mục hồ sơ">
-        <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "basics"}" data-action="switch-profile-tab" data-tab="basics">Thông tin &amp; AI</button>
+        <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "basics"}" data-action="switch-profile-tab" data-tab="basics">Thông tin cơ bản</button>
         <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "habits"}" data-action="switch-profile-tab" data-tab="habits">Thói quen &amp; Bạn cùng phòng</button>
         <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "lifestyle"}" data-action="switch-profile-tab" data-tab="lifestyle">Tình huống ở chung <span class="tab-pill-count">${lifestyleAnswered}/${scenarios.length}</span></button>
         <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "verification"}" data-action="switch-profile-tab" data-tab="verification">Xác minh giấy tờ</button>
@@ -5751,8 +5769,9 @@ async function perform(action: string, el: HTMLElement) {
     if (action === "renew") {
       await send("/renew");
       await refreshMe();
+      if (S.page === "home") await loadPage("home");
       render();
-      notify("Hồ sơ được xác nhận còn đang tìm trong 72 giờ tiếp theo.");
+      notify("Đã bật hiển thị hồ sơ! Mọi người có thể tìm thấy bạn trong 72 giờ tới.");
       return;
     }
     if (action === "view-person") {

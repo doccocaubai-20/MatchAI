@@ -2169,9 +2169,9 @@ input[type="file"]::file-selector-button:hover {
 .form-layout .field { margin-bottom: 14px; }
 .profile-switches { margin-top: 8px; border-top: 1px solid var(--border-subtle); }
 .panel-ai {
-  background: linear-gradient(135deg, #faf5ff 0%, #ffffff 100%);
+  background: var(--ai-surface);
   border: 1.5px solid var(--ai-border);
-  box-shadow: 0 4px 16px rgba(124, 58, 237, 0.06);
+  box-shadow: var(--shadow-xs);
 }
 
 /* Unified Topic Cards (Your Habit + Partner Tolerance side by side) */
