@@ -2290,3 +2290,406 @@ test("Pilot invites: withdrawal deletes invites/skips atomically and ban revokes
   );
   assert(!JSON.stringify(respondBanned).includes(cMe.user.email));
 });
+
+type MetricsPayload = {
+  snapshot_at: number;
+  funnel: {
+    event_counts: {
+      invite_opened_total: number;
+      invite_opened_anonymous: number;
+      invite_opened_authenticated: number;
+    };
+    unique_users_by_event: {
+      authenticated_opened_invite: number;
+      ever_accepted_consent: number;
+      first_profile_completed: number;
+      viewed_suggestions: number;
+      sent_at_least_one_invite: number;
+      ever_withdrawn_consent: number;
+    };
+    current_consent_snapshot: {
+      accepted: number;
+      accepted_unbanned: number;
+      initial_declined: number;
+      withdrawn: number;
+    };
+    identified_cohort_rates: {
+      accepted_to_profile_completed: { numerator: number; denominator: number; rate: number | null };
+      profile_completed_to_suggestions_viewed: { numerator: number; denominator: number; rate: number | null };
+      suggestions_viewed_to_invite_sent: { numerator: number; denominator: number; rate: number | null };
+      accepted_to_invite_sent: { numerator: number; denominator: number; rate: number | null };
+    };
+    uncomputable_rates: {
+      open_to_consent: { rate: null; reason: string };
+    };
+  };
+  match_sufficiency: {
+    eligible_completed_profiles: number;
+    buckets: {
+      zero: { count: number; rate: number | null };
+      one: { count: number; rate: number | null };
+      two_or_more: { count: number; rate: number | null };
+    };
+    shortage_notes: {
+      insufficient_profiles_total: number;
+      recorded_notes_count: number;
+      unrecorded_count: number;
+      privacy_note: string;
+    };
+  };
+  ab_comparison: {
+    excluded_below_two_matches: number;
+    variants: Record<
+      "A" | "B",
+      {
+        assigned_eligible_users: number;
+        assigned_not_yet_viewed: number;
+        viewed_suggestions_users: number;
+        sent_invite_users: number;
+        invite_rate: number | null;
+      }
+    >;
+    feedback_summary: {
+      invites: {
+        total_records: number;
+        with_sender_reason_count: number;
+        without_sender_reason_count: number;
+        responded_count: number;
+        with_recipient_reason_count: number;
+      };
+      skips: {
+        total_records: number;
+        with_reason_count: number;
+        without_reason_count: number;
+      };
+      explanation_understanding: {
+        overall: Record<string, number>;
+        by_variant: Record<"A" | "B", Record<string, number>>;
+      };
+      free_text_privacy_note: string;
+    };
+    limitations_note: string;
+  };
+};
+
+test("Pilot metrics: admin-only access control and clean zero-data snapshot", async (t) => {
+  const { database, session } = await setup(t);
+  const guest = session();
+  const admin = session();
+  const nonAdmin = session();
+
+  const adminMe = await register(admin, "Admin Metrics Gate", "admin-met-gate");
+  database.run("UPDATE users SET is_admin=1 WHERE id=?", adminMe.user.id);
+  await register(nonAdmin, "NonAdmin Metrics", "user-met-gate");
+
+  await guest("GET", "/admin/pilot/metrics", undefined, 401);
+  await nonAdmin("GET", "/admin/pilot/metrics", undefined, 403);
+
+  const empty = await admin<MetricsPayload>("GET", "/admin/pilot/metrics");
+  assert(empty.snapshot_at > 0);
+  assert.equal(empty.funnel.event_counts.invite_opened_total, 0);
+  assert.equal(empty.funnel.identified_cohort_rates.accepted_to_profile_completed.rate, null);
+  assert.equal(empty.funnel.uncomputable_rates.open_to_consent.rate, null);
+  assert.equal(empty.match_sufficiency.eligible_completed_profiles, 0);
+  assert.equal(empty.match_sufficiency.buckets.zero.rate, null);
+  assert.equal(empty.ab_comparison.variants.A.invite_rate, null);
+  assert.equal(empty.ab_comparison.variants.B.invite_rate, null);
+});
+
+test("Pilot metrics: exact funnel/sufficiency/A-B math, exclusions, and zero PII/free-text leak", async (t) => {
+  const { database, session } = await setup(t);
+  const guest = session();
+  const admin = session();
+  const adminMe = await register(admin, "Admin Metrics Full", "admin-met-full");
+  database.run("UPDATE users SET is_admin=1 WHERE id=?", adminMe.user.id);
+
+  const { code } = await admin<{ code: string }>("POST", "/admin/pilot/codes", {
+    label: "Dot 4b Metrics",
+  });
+
+  // Canary secrets that must NEVER appear anywhere in GET /api/admin/pilot/metrics JSON.
+  const canaries = [
+    code,
+    "@pilot.test",
+    "CanaryBio-901",
+    "CanarySchool-902",
+    "CanaryNote-903",
+    "CanaryAdminNote-904",
+    "CanaryShortage-905",
+    "CanarySenderReason-906",
+    "CanarySkipReason-907",
+    "CanaryRecipientReason-908",
+  ];
+
+  // Helper to enroll and complete profile with canary strings.
+  async function onboard(name: string, slug: string) {
+    const sess = session();
+    const me = await register(sess, name, slug);
+    await sess("POST", "/pilot/consent", { invite_code: code, consent: true });
+    await sess(
+      "PUT",
+      "/pilot/profile",
+      samplePilotProfile({
+        area: "Hà Đông",
+        bio: "CanaryBio-901",
+        school: "CanarySchool-902",
+        must_have_note: "CanaryNote-903",
+      }),
+    );
+    return { sess, id: me.user.id, name };
+  }
+
+  // 3 anonymous invite opens (NOT counted as unique users).
+  await guest("POST", "/pilot/invite/check", { invite_code: code });
+  await guest("POST", "/pilot/invite/check", { invite_code: code });
+  await guest("POST", "/pilot/invite/check", { invite_code: code });
+
+  // Shared candidates (2 active candidates + 1 candidate who will later be banned to drop a user below 2 matches).
+  const cand1 = await onboard("Cand One Met", "met-c1");
+  const cand2 = await onboard("Cand Two Met", "met-c2");
+  const candToBan = await onboard("Cand Ban Met", "met-cban");
+
+  // 1) Initial declined user (never accepted).
+  const uDeclinedSess = session();
+  await register(uDeclinedSess, "Declined Met", "met-declined");
+  await uDeclinedSess("POST", "/pilot/consent", { invite_code: code, consent: false });
+
+  // 2) Withdrawn user (accepted, completed profile, then withdrew).
+  const uWithdrawn = await onboard("Withdrawn Met", "met-withdrawn");
+  await uWithdrawn.sess("POST", "/pilot/consent", { consent: false });
+
+  // 3) Zero-match eligible user (opens invite twice while logged in, updates profile twice, views suggestions twice, has shortage note).
+  const uZero = await onboard("Zero Match Met", "met-zero");
+  await uZero.sess("POST", "/pilot/invite/check", { invite_code: code });
+  await uZero.sess("POST", "/pilot/invite/check", { invite_code: code });
+  await uZero.sess("PUT", "/pilot/profile", samplePilotProfile({ area: "Thanh Xuân", bio: "CanaryBio-901" }));
+  await uZero.sess("GET", "/pilot/suggestions");
+  await uZero.sess("GET", "/pilot/suggestions");
+  await admin("PUT", `/admin/pilot/shortage-reasons/${uZero.id}`, {
+    reason: "CanaryShortage-905",
+  });
+
+  // 4) One-match eligible user (no shortage note recorded).
+  const uOne = await onboard("One Match Met", "met-one");
+  await admin(
+    "POST",
+    "/admin/pilot/matches",
+    sampleManualMatch(uOne.id, cand1.id, { admin_note: "CanaryAdminNote-904" }),
+  );
+
+  // 5) Active 2-match A/B participants (first 4 assigned from 0/0 -> guaranteed exact 2 A, 2 B).
+  const abUsers = [
+    await onboard("AB User 1", "met-ab-1"),
+    await onboard("AB User 2", "met-ab-2"),
+    await onboard("AB User 3", "met-ab-3"),
+    await onboard("AB User 4", "met-ab-4"),
+  ];
+  const abMatches = new Map<string, [string, string]>();
+  for (const u of abUsers) {
+    const m1 = await admin<{ match: { id: string } }>(
+      "POST",
+      "/admin/pilot/matches",
+      sampleManualMatch(u.id, cand1.id, { display_order: 1, admin_note: "CanaryAdminNote-904" }),
+    );
+    const m2 = await admin<{ match: { id: string } }>(
+      "POST",
+      "/admin/pilot/matches",
+      sampleManualMatch(u.id, cand2.id, { display_order: 2, admin_note: "CanaryAdminNote-904" }),
+    );
+    abMatches.set(u.id, [m1.match.id, m2.match.id]);
+  }
+
+  // Have all 4 view suggestions (call twice for first user to prove DISTINCT user_id).
+  const byVariant: Record<"A" | "B", { sess: Session; id: string }[]> = { A: [], B: [] };
+  for (const u of abUsers) {
+    const res = await u.sess<SuggestionsPayload>("GET", "/pilot/suggestions");
+    assert(res.variant === "A" || res.variant === "B");
+    byVariant[res.variant].push(u);
+  }
+  await abUsers[0].sess("GET", "/pilot/suggestions");
+  assert.equal(byVariant.A.length, 2);
+  assert.equal(byVariant.B.length, 2);
+
+  // 6) User who starts with 2 matches, gets A/B assigned via viewing suggestions, then drops to 1 match when candToBan is banned.
+  const uDropped = await onboard("Dropped AB Met", "met-dropped");
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(uDropped.id, cand1.id, { display_order: 1 }));
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(uDropped.id, candToBan.id, { display_order: 2 }));
+  await uDropped.sess("GET", "/pilot/suggestions");
+  database.run("UPDATE users SET banned=1 WHERE id=?", candToBan.id);
+
+  // 7) User assigned to A in DB with 2 valid matches who NEVER viewed suggestions (must be excluded from A/B denominator).
+  const uNotViewed = await onboard("Not Viewed AB Met", "met-notviewed");
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(uNotViewed.id, cand1.id, { display_order: 1 }));
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(uNotViewed.id, cand2.id, { display_order: 2 }));
+  database.run(
+    "INSERT INTO pilot_ab_assignments(user_id, variant, assigned_at) VALUES(?,?,?)",
+    uNotViewed.id,
+    "A",
+    now(),
+  );
+
+  // Actions in Variant A:
+  // - A[0] sends TWO invites (to cand1 & cand2) + repeats first -> counts as 1 unique sender in A!
+  const [a0m1, a0m2] = abMatches.get(byVariant.A[0].id)!;
+  const a0Inv1 = await byVariant.A[0].sess<{ invite: { id: string } }>("POST", "/pilot/invites", {
+    match_id: a0m1,
+    reason: "CanarySenderReason-906",
+    explanation_understanding: "very_clear",
+  });
+  await byVariant.A[0].sess("POST", "/pilot/invites", { match_id: a0m1 });
+  await byVariant.A[0].sess("POST", "/pilot/invites", {
+    match_id: a0m2,
+    reason: "",
+    explanation_understanding: null,
+  });
+  // cand1 declines a0Inv1 with recipient reason.
+  await cand1.sess("POST", `/pilot/invites/${a0Inv1.invite.id}/respond`, {
+    decision: "decline",
+    reason: "CanaryRecipientReason-908",
+  });
+  // - A[1] skips m1 with reason + understanding "not_applicable".
+  const [a1m1] = abMatches.get(byVariant.A[1].id)!;
+  await byVariant.A[1].sess("POST", "/pilot/skips", {
+    match_id: a1m1,
+    reason: "CanarySkipReason-907",
+    explanation_understanding: "not_applicable",
+  });
+
+  // Actions in Variant B:
+  // - Both B[0] and B[1] send 1 invite each (so B send rate = 2/2 = 1.0, A send rate = 1/2 = 0.5).
+  const [b0m1] = abMatches.get(byVariant.B[0].id)!;
+  const [b1m1] = abMatches.get(byVariant.B[1].id)!;
+  await byVariant.B[0].sess("POST", "/pilot/invites", {
+    match_id: b0m1,
+    reason: "CanarySenderReason-906",
+    explanation_understanding: "somewhat_clear",
+  });
+  await byVariant.B[1].sess("POST", "/pilot/invites", {
+    match_id: b1m1,
+    reason: "",
+    explanation_understanding: "not_clear",
+  });
+
+  const metrics = await admin<MetricsPayload>("GET", "/admin/pilot/metrics");
+
+  // --- Verify Funnel (Metric 1) ---
+  assert.equal(metrics.funnel.event_counts.invite_opened_anonymous, 3);
+  assert.equal(metrics.funnel.event_counts.invite_opened_authenticated, 2);
+  assert.equal(metrics.funnel.event_counts.invite_opened_total, 5);
+  assert.equal(metrics.funnel.unique_users_by_event.authenticated_opened_invite, 1);
+  // Onboarded users: cand1, cand2, candToBan, uWithdrawn, uZero, uOne, uDropped, 4 abUsers, uNotViewed = 12 ever accepted & first_profile_completed.
+  assert.equal(metrics.funnel.unique_users_by_event.ever_accepted_consent, 12);
+  assert.equal(metrics.funnel.unique_users_by_event.first_profile_completed, 12);
+  // Viewed suggestions unique users: uZero, uDropped, 4 abUsers = 6.
+  assert.equal(metrics.funnel.unique_users_by_event.viewed_suggestions, 6);
+  // Sent at least one invite unique users: A[0], B[0], B[1] = 3.
+  assert.equal(metrics.funnel.unique_users_by_event.sent_at_least_one_invite, 3);
+  assert.equal(metrics.funnel.unique_users_by_event.ever_withdrawn_consent, 1);
+
+  // Current consent snapshot separates declined vs withdrawn cleanly.
+  assert.equal(metrics.funnel.current_consent_snapshot.initial_declined, 1);
+  assert.equal(metrics.funnel.current_consent_snapshot.withdrawn, 1);
+  assert.equal(metrics.funnel.current_consent_snapshot.accepted, 11);
+  assert.equal(metrics.funnel.current_consent_snapshot.accepted_unbanned, 10);
+
+  // Identified cohort rates & uncomputable anonymous open -> consent rate.
+  assert.deepEqual(metrics.funnel.identified_cohort_rates.accepted_to_profile_completed, {
+    numerator: 12,
+    denominator: 12,
+    rate: 1,
+  });
+  assert.deepEqual(metrics.funnel.identified_cohort_rates.profile_completed_to_suggestions_viewed, {
+    numerator: 6,
+    denominator: 12,
+    rate: 0.5,
+  });
+  assert.deepEqual(metrics.funnel.identified_cohort_rates.suggestions_viewed_to_invite_sent, {
+    numerator: 3,
+    denominator: 6,
+    rate: 0.5,
+  });
+  assert.equal(metrics.funnel.uncomputable_rates.open_to_consent.rate, null);
+  assert(metrics.funnel.uncomputable_rates.open_to_consent.reason.length > 0);
+
+  // --- Verify Match Sufficiency (Metric 2) ---
+  // Active unbanned accepted completed profiles (10 total):
+  // - 0 matches: cand1, cand2, uZero -> 3
+  // - 1 match: uOne, uDropped (after candToBan banned!) -> 2
+  // - 2+ matches: 4 abUsers + uNotViewed -> 5
+  assert.equal(metrics.match_sufficiency.eligible_completed_profiles, 10);
+  assert.equal(metrics.match_sufficiency.buckets.zero.count, 3);
+  assert.equal(metrics.match_sufficiency.buckets.one.count, 2);
+  assert.equal(metrics.match_sufficiency.buckets.two_or_more.count, 5);
+  assert.equal(metrics.match_sufficiency.shortage_notes.insufficient_profiles_total, 5);
+  assert.equal(metrics.match_sufficiency.shortage_notes.recorded_notes_count, 1);
+  assert.equal(metrics.match_sufficiency.shortage_notes.unrecorded_count, 4);
+
+  // --- Verify A/B Comparison (Metric 3) ---
+  // uDropped (now 1 match) is excluded below two matches.
+  assert.equal(metrics.ab_comparison.excluded_below_two_matches, 1);
+  // Variant A: 3 assigned eligible (2 viewed + uNotViewed), 1 not yet viewed, denominator = 2, numerator = 1 (A[0] sent 2 invites -> 1 distinct sender), rate = 0.5.
+  assert.deepEqual(metrics.ab_comparison.variants.A, {
+    assigned_eligible_users: 3,
+    assigned_not_yet_viewed: 1,
+    viewed_suggestions_users: 2,
+    sent_invite_users: 1,
+    invite_rate: 0.5,
+  });
+  // Variant B: 2 assigned eligible, 0 not yet viewed, denominator = 2, numerator = 2, rate = 1.
+  assert.deepEqual(metrics.ab_comparison.variants.B, {
+    assigned_eligible_users: 2,
+    assigned_not_yet_viewed: 0,
+    viewed_suggestions_users: 2,
+    sent_invite_users: 2,
+    invite_rate: 1,
+  });
+
+  // --- Verify Feedback & Understanding Aggregation ---
+  assert.deepEqual(metrics.ab_comparison.feedback_summary.invites, {
+    total_records: 4,
+    with_sender_reason_count: 2,
+    without_sender_reason_count: 2,
+    responded_count: 1,
+    with_recipient_reason_count: 1,
+  });
+  assert.deepEqual(metrics.ab_comparison.feedback_summary.skips, {
+    total_records: 1,
+    with_reason_count: 1,
+    without_reason_count: 0,
+  });
+  assert.deepEqual(metrics.ab_comparison.feedback_summary.explanation_understanding.overall, {
+    very_clear: 1,
+    somewhat_clear: 1,
+    not_clear: 1,
+    not_applicable: 1,
+    not_answered: 1,
+  });
+  assert.deepEqual(metrics.ab_comparison.feedback_summary.explanation_understanding.by_variant.A, {
+    very_clear: 1,
+    somewhat_clear: 0,
+    not_clear: 0,
+    not_applicable: 1,
+    not_answered: 1,
+  });
+  assert.deepEqual(metrics.ab_comparison.feedback_summary.explanation_understanding.by_variant.B, {
+    very_clear: 0,
+    somewhat_clear: 1,
+    not_clear: 1,
+    not_applicable: 0,
+    not_answered: 0,
+  });
+
+  // --- Strict Privacy Check: ZERO PII, emails, IDs, codes, hashes, or free-text reasons in metrics JSON ---
+  const metricsJson = JSON.stringify(metrics);
+  for (const canary of [
+    ...canaries,
+    uZero.id,
+    uZero.name,
+    cand1.id,
+    cand1.name,
+    abUsers[0].id,
+    abUsers[0].name,
+  ]) {
+    assert(!metricsJson.includes(canary), `Sensitive data leaked in /admin/pilot/metrics: ${canary}`);
+  }
+});

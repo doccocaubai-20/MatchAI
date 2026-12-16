@@ -48,6 +48,7 @@ import {
   createPilotAccessCode,
   deleteAdminPilotMatch,
   deleteAdminPilotShortageReason,
+  getAdminPilotMetrics,
   getOwnPilotProfile,
   getPilotStatus,
   getPilotSuggestions,
@@ -5599,6 +5600,13 @@ export function createHttpApp(
       need(deleted, "Không tìm thấy ghi chú lý do thiếu lựa chọn.", 404);
       return { ok: true, user_id: targetUserId };
     },
+    true,
+  );
+
+  userRoute(
+    "get",
+    "/admin/pilot/metrics",
+    async () => getAdminPilotMetrics(c),
     true,
   );
 

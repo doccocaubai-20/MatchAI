@@ -276,6 +276,109 @@ export interface PilotSkipRecord {
   updated: number;
 }
 
+export interface PilotCohortRate {
+  numerator: number;
+  denominator: number;
+  rate: number | null;
+}
+
+export interface PilotUnderstandingBreakdown {
+  very_clear: number;
+  somewhat_clear: number;
+  not_clear: number;
+  not_applicable: number;
+  not_answered: number;
+}
+
+export interface PilotVariantMetrics {
+  assigned_eligible_users: number;
+  assigned_not_yet_viewed: number;
+  viewed_suggestions_users: number;
+  sent_invite_users: number;
+  invite_rate: number | null;
+}
+
+export interface PilotAdminMetrics {
+  snapshot_at: number;
+  funnel: {
+    event_counts: {
+      invite_opened_total: number;
+      invite_opened_anonymous: number;
+      invite_opened_authenticated: number;
+    };
+    unique_users_by_event: {
+      authenticated_opened_invite: number;
+      ever_accepted_consent: number;
+      first_profile_completed: number;
+      viewed_suggestions: number;
+      sent_at_least_one_invite: number;
+      ever_withdrawn_consent: number;
+    };
+    current_consent_snapshot: {
+      accepted: number;
+      accepted_unbanned: number;
+      initial_declined: number;
+      withdrawn: number;
+    };
+    identified_cohort_rates: {
+      accepted_to_profile_completed: PilotCohortRate;
+      profile_completed_to_suggestions_viewed: PilotCohortRate;
+      suggestions_viewed_to_invite_sent: PilotCohortRate;
+      accepted_to_invite_sent: PilotCohortRate;
+    };
+    uncomputable_rates: {
+      open_to_consent: {
+        rate: null;
+        reason: string;
+      };
+    };
+  };
+  match_sufficiency: {
+    eligible_completed_profiles: number;
+    buckets: {
+      zero: { count: number; rate: number | null };
+      one: { count: number; rate: number | null };
+      two_or_more: { count: number; rate: number | null };
+    };
+    shortage_notes: {
+      insufficient_profiles_total: number;
+      recorded_notes_count: number;
+      unrecorded_count: number;
+      privacy_note: string;
+    };
+  };
+  ab_comparison: {
+    excluded_below_two_matches: number;
+    variants: {
+      A: PilotVariantMetrics;
+      B: PilotVariantMetrics;
+    };
+    feedback_summary: {
+      invites: {
+        total_records: number;
+        with_sender_reason_count: number;
+        without_sender_reason_count: number;
+        responded_count: number;
+        with_recipient_reason_count: number;
+      };
+      skips: {
+        total_records: number;
+        with_reason_count: number;
+        without_reason_count: number;
+      };
+      explanation_understanding: {
+        overall: PilotUnderstandingBreakdown;
+        by_variant: {
+          A: PilotUnderstandingBreakdown;
+          B: PilotUnderstandingBreakdown;
+        };
+      };
+      free_text_privacy_note: string;
+    };
+    limitations_note: string;
+  };
+}
+
 export type PilotValidationResult<T> =
   | { ok: true; data: T }
   | { ok: false; detail: string };
@@ -2456,4 +2559,406 @@ export async function respondToPilotInvite(
       invite: buildReceived(nextStatus, input.reason, timestamp, timestamp),
     };
   });
+}
+
+function roundRate(numerator: number, denominator: number): number | null {
+  if (denominator <= 0) return null;
+  return Math.round((numerator / denominator) * 10000) / 10000;
+}
+
+function emptyUnderstandingBreakdown(): PilotUnderstandingBreakdown {
+  return {
+    very_clear: 0,
+    somewhat_clear: 0,
+    not_clear: 0,
+    not_applicable: 0,
+    not_answered: 0,
+  };
+}
+
+function addUnderstandingCount(
+  target: PilotUnderstandingBreakdown,
+  value: PilotExplanationUnderstanding | null,
+): void {
+  if (value === null) {
+    target.not_answered++;
+    return;
+  }
+  target[value]++;
+}
+
+function intersectCount(base: Set<string>, other: Set<string>): number {
+  let count = 0;
+  for (const id of base) {
+    if (other.has(id)) count++;
+  }
+  return count;
+}
+
+export async function getAdminPilotMetrics(
+  q: Queries,
+): Promise<PilotAdminMetrics> {
+  const snapshotAt = now();
+
+  // 1) Funnel — event-based counts & identified unique-user sets from pilot_events
+  const eventRows = await q.all<{
+    event_name: string;
+    user_id: string | null;
+    metadata: string;
+  }>("SELECT event_name, user_id, metadata FROM pilot_events");
+
+  let inviteOpenedTotal = 0;
+  let inviteOpenedAnonymous = 0;
+  let inviteOpenedAuthenticated = 0;
+  const authOpenedUsers = new Set<string>();
+  const everAcceptedUsers = new Set<string>();
+  const firstCompletedUsers = new Set<string>();
+  const viewedSuggestionsUsers = new Set<string>();
+  const sentInviteEventUsers = new Set<string>();
+  const everWithdrawnUsers = new Set<string>();
+  const viewedAbByVariant: Record<PilotAbVariant, Set<string>> = {
+    A: new Set<string>(),
+    B: new Set<string>(),
+  };
+
+  for (const row of eventRows) {
+    switch (row.event_name) {
+      case "invite_opened":
+        inviteOpenedTotal++;
+        if (row.user_id) {
+          inviteOpenedAuthenticated++;
+          authOpenedUsers.add(row.user_id);
+        } else {
+          inviteOpenedAnonymous++;
+        }
+        break;
+      case "consent_accepted":
+        if (row.user_id) everAcceptedUsers.add(row.user_id);
+        break;
+      case "profile_completed":
+        if (row.user_id) firstCompletedUsers.add(row.user_id);
+        break;
+      case "suggestions_viewed":
+        if (row.user_id) {
+          viewedSuggestionsUsers.add(row.user_id);
+          try {
+            const meta = JSON.parse(row.metadata) as Record<string, unknown>;
+            if (
+              meta.ab_eligible === true &&
+              (meta.variant === "A" || meta.variant === "B")
+            ) {
+              viewedAbByVariant[meta.variant].add(row.user_id);
+            }
+          } catch {}
+        }
+        break;
+      case "invite_sent":
+        if (row.user_id) sentInviteEventUsers.add(row.user_id);
+        break;
+      case "consent_withdrawn":
+        if (row.user_id) everWithdrawnUsers.add(row.user_id);
+        break;
+    }
+  }
+
+  const consentRows = await q.all<{
+    consent_status: PilotConsentStatus;
+    banned: number;
+  }>(
+    `SELECT pp.consent_status, u.banned
+     FROM pilot_participants pp
+     JOIN users u ON u.id=pp.user_id`,
+  );
+  let currentAccepted = 0;
+  let currentAcceptedUnbanned = 0;
+  let currentInitialDeclined = 0;
+  let currentWithdrawn = 0;
+  for (const row of consentRows) {
+    if (row.consent_status === "accepted") {
+      currentAccepted++;
+      if (!row.banned) currentAcceptedUnbanned++;
+    } else if (row.consent_status === "declined") {
+      currentInitialDeclined++;
+    } else if (row.consent_status === "withdrawn") {
+      currentWithdrawn++;
+    }
+  }
+
+  const accToProfNum = intersectCount(everAcceptedUsers, firstCompletedUsers);
+  const profToViewNum = intersectCount(firstCompletedUsers, viewedSuggestionsUsers);
+  const viewToSendNum = intersectCount(viewedSuggestionsUsers, sentInviteEventUsers);
+  const accToSendNum = intersectCount(everAcceptedUsers, sentInviteEventUsers);
+
+  // 2) Match sufficiency snapshot — active eligible completed profiles at query time
+  const eligibleProfileRows = await q.all<{
+    user_id: string;
+    valid_match_count: number;
+    has_shortage_note: number;
+    ab_variant: PilotAbVariant | null;
+  }>(
+    `SELECT pr.user_id,
+       (SELECT COUNT(*)
+        FROM pilot_matches m
+        JOIN users u2 ON u2.id=m.candidate_id
+        JOIN pilot_participants pp2 ON pp2.user_id=m.candidate_id
+        JOIN pilot_profiles pr2 ON pr2.user_id=m.candidate_id
+        WHERE m.participant_id=pr.user_id
+          AND u2.banned=0 AND pp2.consent_status='accepted' AND pr2.profile_complete=1
+          AND m.created >= pr.created AND m.created >= pr2.created) AS valid_match_count,
+       CASE WHEN EXISTS(
+         SELECT 1 FROM pilot_shortage_notes sn WHERE sn.user_id=pr.user_id
+       ) THEN 1 ELSE 0 END AS has_shortage_note,
+       ab.variant AS ab_variant
+     FROM pilot_profiles pr
+     JOIN pilot_participants pp ON pp.user_id=pr.user_id
+     JOIN users u ON u.id=pr.user_id
+     LEFT JOIN pilot_ab_assignments ab ON ab.user_id=pr.user_id
+     WHERE u.banned=0 AND pp.consent_status='accepted' AND pr.profile_complete=1`,
+  );
+
+  let bucketZero = 0;
+  let bucketOne = 0;
+  let bucketTwoOrMore = 0;
+  let recordedShortageNotes = 0;
+  let excludedBelowTwoAssigned = 0;
+  const abAssignedEligible: Record<PilotAbVariant, Set<string>> = {
+    A: new Set<string>(),
+    B: new Set<string>(),
+  };
+
+  for (const row of eligibleProfileRows) {
+    const count = Number(row.valid_match_count ?? 0);
+    if (count === 0) {
+      bucketZero++;
+      if (row.has_shortage_note) recordedShortageNotes++;
+      if (row.ab_variant) excludedBelowTwoAssigned++;
+    } else if (count === 1) {
+      bucketOne++;
+      if (row.has_shortage_note) recordedShortageNotes++;
+      if (row.ab_variant) excludedBelowTwoAssigned++;
+    } else {
+      bucketTwoOrMore++;
+      if (row.ab_variant === "A" || row.ab_variant === "B") {
+        abAssignedEligible[row.ab_variant].add(row.user_id);
+      }
+    }
+  }
+
+  const eligibleCompletedTotal = eligibleProfileRows.length;
+  const insufficientTotal = bucketZero + bucketOne;
+
+  // 3) A/B comparison & feedback summary (no free-text returned, no emails)
+  const activeInviteRows = await q.all<{
+    sender_id: string;
+    status: PilotInviteStatus;
+    sender_reason: string;
+    recipient_reason: string;
+    explanation_understanding: PilotExplanationUnderstanding | null;
+  }>(
+    `SELECT i.sender_id, i.status, i.sender_reason, i.recipient_reason, i.explanation_understanding
+     FROM pilot_invites i
+     JOIN pilot_matches m ON m.id=i.match_id
+     JOIN users u1 ON u1.id=i.sender_id
+     JOIN pilot_participants pp1 ON pp1.user_id=i.sender_id
+     JOIN pilot_profiles pr1 ON pr1.user_id=i.sender_id
+     JOIN users u2 ON u2.id=i.recipient_id
+     JOIN pilot_participants pp2 ON pp2.user_id=i.recipient_id
+     JOIN pilot_profiles pr2 ON pr2.user_id=i.recipient_id
+     WHERE u1.banned=0 AND pp1.consent_status='accepted' AND pr1.profile_complete=1
+       AND u2.banned=0 AND pp2.consent_status='accepted' AND pr2.profile_complete=1
+       AND m.created >= pr1.created AND m.created >= pr2.created`,
+  );
+
+  const activeSkipRows = await q.all<{
+    user_id: string;
+    reason: string;
+    explanation_understanding: PilotExplanationUnderstanding | null;
+  }>(
+    `SELECT s.user_id, s.reason, s.explanation_understanding
+     FROM pilot_skips s
+     JOIN pilot_matches m ON m.id=s.match_id
+     JOIN users u1 ON u1.id=s.user_id
+     JOIN pilot_participants pp1 ON pp1.user_id=s.user_id
+     JOIN pilot_profiles pr1 ON pr1.user_id=s.user_id
+     JOIN users u2 ON u2.id=s.candidate_id
+     JOIN pilot_participants pp2 ON pp2.user_id=s.candidate_id
+     JOIN pilot_profiles pr2 ON pr2.user_id=s.candidate_id
+     WHERE u1.banned=0 AND pp1.consent_status='accepted' AND pr1.profile_complete=1
+       AND u2.banned=0 AND pp2.consent_status='accepted' AND pr2.profile_complete=1
+       AND m.created >= pr1.created AND m.created >= pr2.created`,
+  );
+
+  const activeSenders = new Set<string>();
+  const understandingOverall = emptyUnderstandingBreakdown();
+  const understandingByVariant: Record<PilotAbVariant, PilotUnderstandingBreakdown> = {
+    A: emptyUnderstandingBreakdown(),
+    B: emptyUnderstandingBreakdown(),
+  };
+
+  const abViewedDenominator: Record<PilotAbVariant, Set<string>> = {
+    A: new Set<string>(),
+    B: new Set<string>(),
+  };
+  for (const variant of ["A", "B"] as const) {
+    for (const uidVal of abAssignedEligible[variant]) {
+      if (viewedAbByVariant[variant].has(uidVal)) {
+        abViewedDenominator[variant].add(uidVal);
+      }
+    }
+  }
+
+  let invitesWithSenderReason = 0;
+  let invitesWithoutSenderReason = 0;
+  let invitesResponded = 0;
+  let invitesWithRecipientReason = 0;
+  for (const row of activeInviteRows) {
+    activeSenders.add(row.sender_id);
+    if (row.sender_reason.trim().length > 0) invitesWithSenderReason++;
+    else invitesWithoutSenderReason++;
+    if (row.status === "accepted" || row.status === "declined") {
+      invitesResponded++;
+      if (row.recipient_reason.trim().length > 0) invitesWithRecipientReason++;
+    }
+    addUnderstandingCount(understandingOverall, row.explanation_understanding);
+    if (abViewedDenominator.A.has(row.sender_id)) {
+      addUnderstandingCount(understandingByVariant.A, row.explanation_understanding);
+    } else if (abViewedDenominator.B.has(row.sender_id)) {
+      addUnderstandingCount(understandingByVariant.B, row.explanation_understanding);
+    }
+  }
+
+  let skipsWithReason = 0;
+  let skipsWithoutReason = 0;
+  for (const row of activeSkipRows) {
+    if (row.reason.trim().length > 0) skipsWithReason++;
+    else skipsWithoutReason++;
+    addUnderstandingCount(understandingOverall, row.explanation_understanding);
+    if (abViewedDenominator.A.has(row.user_id)) {
+      addUnderstandingCount(understandingByVariant.A, row.explanation_understanding);
+    } else if (abViewedDenominator.B.has(row.user_id)) {
+      addUnderstandingCount(understandingByVariant.B, row.explanation_understanding);
+    }
+  }
+
+  function buildVariantMetrics(variant: PilotAbVariant): PilotVariantMetrics {
+    const assignedCount = abAssignedEligible[variant].size;
+    const viewedSet = abViewedDenominator[variant];
+    const viewedCount = viewedSet.size;
+    const notViewedCount = assignedCount - viewedCount;
+    const sentUsers = intersectCount(viewedSet, activeSenders);
+    return {
+      assigned_eligible_users: assignedCount,
+      assigned_not_yet_viewed: notViewedCount,
+      viewed_suggestions_users: viewedCount,
+      sent_invite_users: sentUsers,
+      invite_rate: roundRate(sentUsers, viewedCount),
+    };
+  }
+
+  return {
+    snapshot_at: snapshotAt,
+    funnel: {
+      event_counts: {
+        invite_opened_total: inviteOpenedTotal,
+        invite_opened_anonymous: inviteOpenedAnonymous,
+        invite_opened_authenticated: inviteOpenedAuthenticated,
+      },
+      unique_users_by_event: {
+        authenticated_opened_invite: authOpenedUsers.size,
+        ever_accepted_consent: everAcceptedUsers.size,
+        first_profile_completed: firstCompletedUsers.size,
+        viewed_suggestions: viewedSuggestionsUsers.size,
+        sent_at_least_one_invite: sentInviteEventUsers.size,
+        ever_withdrawn_consent: everWithdrawnUsers.size,
+      },
+      current_consent_snapshot: {
+        accepted: currentAccepted,
+        accepted_unbanned: currentAcceptedUnbanned,
+        initial_declined: currentInitialDeclined,
+        withdrawn: currentWithdrawn,
+      },
+      identified_cohort_rates: {
+        accepted_to_profile_completed: {
+          numerator: accToProfNum,
+          denominator: everAcceptedUsers.size,
+          rate: roundRate(accToProfNum, everAcceptedUsers.size),
+        },
+        profile_completed_to_suggestions_viewed: {
+          numerator: profToViewNum,
+          denominator: firstCompletedUsers.size,
+          rate: roundRate(profToViewNum, firstCompletedUsers.size),
+        },
+        suggestions_viewed_to_invite_sent: {
+          numerator: viewToSendNum,
+          denominator: viewedSuggestionsUsers.size,
+          rate: roundRate(viewToSendNum, viewedSuggestionsUsers.size),
+        },
+        accepted_to_invite_sent: {
+          numerator: accToSendNum,
+          denominator: everAcceptedUsers.size,
+          rate: roundRate(accToSendNum, everAcceptedUsers.size),
+        },
+      },
+      uncomputable_rates: {
+        open_to_consent: {
+          rate: null,
+          reason:
+            "Không thể tính tỷ lệ người-mở sang người-đồng-ý vì các lượt mở liên kết ở trạng thái ẩn danh không gắn định danh người dùng và hệ thống không theo dõi IP hay dấu vân tay thiết bị.",
+        },
+      },
+    },
+    match_sufficiency: {
+      eligible_completed_profiles: eligibleCompletedTotal,
+      buckets: {
+        zero: {
+          count: bucketZero,
+          rate: roundRate(bucketZero, eligibleCompletedTotal),
+        },
+        one: {
+          count: bucketOne,
+          rate: roundRate(bucketOne, eligibleCompletedTotal),
+        },
+        two_or_more: {
+          count: bucketTwoOrMore,
+          rate: roundRate(bucketTwoOrMore, eligibleCompletedTotal),
+        },
+      },
+      shortage_notes: {
+        insufficient_profiles_total: insufficientTotal,
+        recorded_notes_count: recordedShortageNotes,
+        unrecorded_count: insufficientTotal - recordedShortageNotes,
+        privacy_note:
+          "Lý do thiếu lựa chọn lưu dưới dạng văn bản tự do của quản trị viên nên API chỉ trả số lượng ghi chú đã có và chưa ghi, không trả nguyên văn hay tự suy diễn.",
+      },
+    },
+    ab_comparison: {
+      excluded_below_two_matches: excludedBelowTwoAssigned,
+      variants: {
+        A: buildVariantMetrics("A"),
+        B: buildVariantMetrics("B"),
+      },
+      feedback_summary: {
+        invites: {
+          total_records: activeInviteRows.length,
+          with_sender_reason_count: invitesWithSenderReason,
+          without_sender_reason_count: invitesWithoutSenderReason,
+          responded_count: invitesResponded,
+          with_recipient_reason_count: invitesWithRecipientReason,
+        },
+        skips: {
+          total_records: activeSkipRows.length,
+          with_reason_count: skipsWithReason,
+          without_reason_count: skipsWithoutReason,
+        },
+        explanation_understanding: {
+          overall: understandingOverall,
+          by_variant: understandingByVariant,
+        },
+        free_text_privacy_note:
+          "Các lý do gửi, bỏ qua và phản hồi được lưu dưới dạng văn bản tự do nên API chỉ tổng hợp số bản ghi có hoặc không có lý do; không trả nguyên văn và không tự tạo phân loại.",
+      },
+      limitations_note:
+        "Ảnh chụp dữ liệu tại thời điểm truy vấn với cỡ mẫu nhỏ; số liệu chỉ phục vụ theo dõi mô tả, không đặt ngưỡng thành công và không đưa ra kết luận thống kê giữa phiên bản A và B.",
+    },
+  };
 }
