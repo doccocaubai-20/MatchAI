@@ -124,6 +124,41 @@ export interface PilotAdminProfile extends PilotProfile {
   first_accepted_at: number | null;
 }
 
+export interface PilotMatchExplanationInput {
+  fit_points: string;
+  difference_notes: string;
+  suggested_question: string;
+  admin_note: string;
+  display_order: number;
+}
+
+export interface PilotMatchCreateInput extends PilotMatchExplanationInput {
+  participant_id: string;
+  candidate_id: string;
+}
+
+export interface PilotAdminMatch {
+  id: string;
+  participant_id: string;
+  participant_name: string;
+  participant_area: PilotArea;
+  candidate_id: string;
+  candidate_name: string;
+  candidate_area: PilotArea;
+  fit_points: string;
+  difference_notes: string;
+  suggested_question: string;
+  admin_note: string;
+  display_order: number;
+  created_by: string | null;
+  created: number;
+  updated: number;
+}
+
+export type PilotValidationResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; detail: string };
+
 interface PilotProfileRow {
   user_id: string;
   housing_status: PilotHousingStatus;
@@ -370,6 +405,97 @@ export function validatePilotProfileInput(
   };
 }
 
+export function validatePilotMatchExplanationInput(
+  raw: unknown,
+): PilotValidationResult<PilotMatchExplanationInput> {
+  if (!isPlainObject(raw)) {
+    return { ok: false, detail: "Dữ liệu cặp ghép phải là một đối tượng JSON." };
+  }
+  const fitPoints = raw.fit_points;
+  if (
+    typeof fitPoints !== "string" ||
+    [...fitPoints.trim()].length < 1 ||
+    [...fitPoints.trim()].length > 600
+  ) {
+    return { ok: false, detail: "Điểm phù hợp cần từ 1 đến 600 ký tự." };
+  }
+  const differenceNotes = raw.difference_notes;
+  if (
+    typeof differenceNotes !== "string" ||
+    [...differenceNotes.trim()].length < 1 ||
+    [...differenceNotes.trim()].length > 600
+  ) {
+    return {
+      ok: false,
+      detail: "Điểm khác biệt cần cân nhắc cần từ 1 đến 600 ký tự.",
+    };
+  }
+  const suggestedQuestion = raw.suggested_question;
+  if (
+    typeof suggestedQuestion !== "string" ||
+    [...suggestedQuestion.trim()].length < 1 ||
+    [...suggestedQuestion.trim()].length > 400
+  ) {
+    return { ok: false, detail: "Câu hỏi gợi ý cần từ 1 đến 400 ký tự." };
+  }
+  const rawAdminNote = raw.admin_note === undefined ? "" : raw.admin_note;
+  if (typeof rawAdminNote !== "string" || [...rawAdminNote.trim()].length > 400) {
+    return { ok: false, detail: "Ghi chú nội bộ tối đa 400 ký tự." };
+  }
+  const rawOrder = raw.display_order === undefined ? 1 : raw.display_order;
+  if (
+    typeof rawOrder !== "number" ||
+    !Number.isSafeInteger(rawOrder) ||
+    rawOrder < 1 ||
+    rawOrder > 20
+  ) {
+    return { ok: false, detail: "Thứ tự hiển thị phải là số nguyên từ 1 đến 20." };
+  }
+  return {
+    ok: true,
+    data: {
+      fit_points: fitPoints.trim(),
+      difference_notes: differenceNotes.trim(),
+      suggested_question: suggestedQuestion.trim(),
+      admin_note: rawAdminNote.trim(),
+      display_order: rawOrder,
+    },
+  };
+}
+
+export function validatePilotMatchCreateInput(
+  raw: unknown,
+): PilotValidationResult<PilotMatchCreateInput> {
+  if (!isPlainObject(raw)) {
+    return { ok: false, detail: "Dữ liệu cặp ghép phải là một đối tượng JSON." };
+  }
+  const participantId = raw.participant_id;
+  const candidateId = raw.candidate_id;
+  if (
+    typeof participantId !== "string" ||
+    participantId.trim().length < 1 ||
+    participantId.trim().length > 80 ||
+    typeof candidateId !== "string" ||
+    candidateId.trim().length < 1 ||
+    candidateId.trim().length > 80
+  ) {
+    return { ok: false, detail: "Cần cung cấp mã người tham gia và mã ứng viên hợp lệ." };
+  }
+  if (participantId.trim() === candidateId.trim()) {
+    return { ok: false, detail: "Không thể ghép một người tham gia với chính họ." };
+  }
+  const explanation = validatePilotMatchExplanationInput(raw);
+  if (!explanation.ok) return explanation;
+  return {
+    ok: true,
+    data: {
+      participant_id: participantId.trim(),
+      candidate_id: candidateId.trim(),
+      ...explanation.data,
+    },
+  };
+}
+
 export function hashPilotCode(rawCode: string): string {
   return createHash("sha256").update(rawCode).digest("hex");
 }
@@ -425,7 +551,7 @@ export async function createPilotAccessCode(
   adminUserId: string,
   options: {
     label?: string;
-    area?: string;
+    area?: PilotArea;
     expiresInDays?: number | null;
   } = {},
 ) {
@@ -434,7 +560,7 @@ export async function createPilotAccessCode(
   const rawCode = generatePilotCode();
   const codeHash = hashPilotCode(rawCode);
   const label = (options.label ?? "").trim();
-  const area = (options.area ?? PILOT_DEFAULT_AREA).trim() || PILOT_DEFAULT_AREA;
+  const area: PilotArea = options.area ?? PILOT_DEFAULT_AREA;
   const expires =
     options.expiresInDays === null
       ? null
@@ -951,7 +1077,7 @@ export async function listConsentedPilotProfiles(
      JOIN pilot_participants pp ON pp.user_id=pr.user_id
      JOIN users u ON u.id=pr.user_id
      JOIN pilot_access_codes pc ON pc.id=pp.access_code_id
-     WHERE pp.consent_status='accepted' AND u.banned=0
+     WHERE pp.consent_status='accepted' AND u.banned=0 AND pr.profile_complete=1
      ORDER BY pr.updated DESC, pr.user_id ASC`,
   );
   return rows.map((row) => ({
@@ -963,4 +1089,201 @@ export async function listConsentedPilotProfiles(
     consent_at: row.consent_at,
     first_accepted_at: row.first_accepted_at,
   }));
+}
+
+interface EligiblePilotMember {
+  user_id: string;
+  name: string;
+  area: PilotArea;
+  profile_created: number;
+}
+
+async function findEligiblePilotMember(
+  q: Queries,
+  userId: string,
+): Promise<EligiblePilotMember | undefined> {
+  return q.get<EligiblePilotMember>(
+    `SELECT u.id AS user_id, u.name, pr.area, pr.created AS profile_created
+     FROM users u
+     JOIN pilot_participants pp ON pp.user_id=u.id
+     JOIN pilot_profiles pr ON pr.user_id=u.id
+     WHERE u.id=? AND u.banned=0 AND pp.consent_status='accepted' AND pr.profile_complete=1`,
+    userId,
+  );
+}
+
+export async function listAdminPilotMatches(
+  q: Queries,
+  participantId?: string,
+): Promise<PilotAdminMatch[]> {
+  const filter = participantId?.trim();
+  const sql = `SELECT m.id, m.participant_id, u1.name AS participant_name, pr1.area AS participant_area,
+            m.candidate_id, u2.name AS candidate_name, pr2.area AS candidate_area,
+            m.fit_points, m.difference_notes, m.suggested_question, m.admin_note,
+            m.display_order, m.created_by, m.created, m.updated
+     FROM pilot_matches m
+     JOIN users u1 ON u1.id=m.participant_id
+     JOIN pilot_participants pp1 ON pp1.user_id=m.participant_id
+     JOIN pilot_profiles pr1 ON pr1.user_id=m.participant_id
+     JOIN users u2 ON u2.id=m.candidate_id
+     JOIN pilot_participants pp2 ON pp2.user_id=m.candidate_id
+     JOIN pilot_profiles pr2 ON pr2.user_id=m.candidate_id
+     WHERE u1.banned=0 AND pp1.consent_status='accepted' AND pr1.profile_complete=1
+       AND u2.banned=0 AND pp2.consent_status='accepted' AND pr2.profile_complete=1
+       AND m.created >= pr1.created AND m.created >= pr2.created
+       ${filter ? "AND m.participant_id=?" : ""}
+     ORDER BY m.participant_id ASC, m.display_order ASC, m.created ASC`;
+  return filter
+    ? q.all<PilotAdminMatch>(sql, filter)
+    : q.all<PilotAdminMatch>(sql);
+}
+
+export type PilotMatchCreateOutcome =
+  | { ok: true; match: PilotAdminMatch }
+  | { ok: false; code: "ineligible_member" | "duplicate_match" };
+
+export async function createAdminPilotMatch(
+  db: Database,
+  adminUserId: string,
+  input: PilotMatchCreateInput,
+): Promise<PilotMatchCreateOutcome> {
+  const timestamp = now();
+  const id = uid();
+  return db.write(async (tx) => {
+    const participant = await findEligiblePilotMember(tx, input.participant_id);
+    const candidate = await findEligiblePilotMember(tx, input.candidate_id);
+    if (!participant || !candidate) {
+      return { ok: false, code: "ineligible_member" };
+    }
+
+    const existing = await tx.get<{ id: string }>(
+      "SELECT id FROM pilot_matches WHERE participant_id=? AND candidate_id=?",
+      input.participant_id,
+      input.candidate_id,
+    );
+    if (existing) {
+      return { ok: false, code: "duplicate_match" };
+    }
+
+    await tx.run(
+      `INSERT INTO pilot_matches(
+         id, participant_id, candidate_id, fit_points, difference_notes,
+         suggested_question, admin_note, display_order, created_by, created, updated
+       ) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+      id,
+      input.participant_id,
+      input.candidate_id,
+      input.fit_points,
+      input.difference_notes,
+      input.suggested_question,
+      input.admin_note,
+      input.display_order,
+      adminUserId,
+      timestamp,
+      timestamp,
+    );
+
+    return {
+      ok: true,
+      match: {
+        id,
+        participant_id: participant.user_id,
+        participant_name: participant.name,
+        participant_area: participant.area,
+        candidate_id: candidate.user_id,
+        candidate_name: candidate.name,
+        candidate_area: candidate.area,
+        fit_points: input.fit_points,
+        difference_notes: input.difference_notes,
+        suggested_question: input.suggested_question,
+        admin_note: input.admin_note,
+        display_order: input.display_order,
+        created_by: adminUserId,
+        created: timestamp,
+        updated: timestamp,
+      },
+    };
+  });
+}
+
+export type PilotMatchUpdateOutcome =
+  | { ok: true; match: PilotAdminMatch }
+  | { ok: false; code: "not_found" | "ineligible_member" };
+
+export async function updateAdminPilotMatch(
+  db: Database,
+  matchId: string,
+  input: PilotMatchExplanationInput,
+): Promise<PilotMatchUpdateOutcome> {
+  const timestamp = now();
+  return db.write(async (tx) => {
+    const existing = await tx.get<{
+      id: string;
+      participant_id: string;
+      candidate_id: string;
+      created_by: string | null;
+      created: number;
+    }>(
+      "SELECT id, participant_id, candidate_id, created_by, created FROM pilot_matches WHERE id=?",
+      matchId,
+    );
+    if (!existing) {
+      return { ok: false, code: "not_found" };
+    }
+
+    const participant = await findEligiblePilotMember(tx, existing.participant_id);
+    const candidate = await findEligiblePilotMember(tx, existing.candidate_id);
+    if (
+      !participant ||
+      !candidate ||
+      existing.created < participant.profile_created ||
+      existing.created < candidate.profile_created
+    ) {
+      return { ok: false, code: "ineligible_member" };
+    }
+
+    await tx.run(
+      `UPDATE pilot_matches
+       SET fit_points=?, difference_notes=?, suggested_question=?, admin_note=?, display_order=?, updated=?
+       WHERE id=?`,
+      input.fit_points,
+      input.difference_notes,
+      input.suggested_question,
+      input.admin_note,
+      input.display_order,
+      timestamp,
+      matchId,
+    );
+
+    return {
+      ok: true,
+      match: {
+        id: existing.id,
+        participant_id: participant.user_id,
+        participant_name: participant.name,
+        participant_area: participant.area,
+        candidate_id: candidate.user_id,
+        candidate_name: candidate.name,
+        candidate_area: candidate.area,
+        fit_points: input.fit_points,
+        difference_notes: input.difference_notes,
+        suggested_question: input.suggested_question,
+        admin_note: input.admin_note,
+        display_order: input.display_order,
+        created_by: existing.created_by,
+        created: existing.created,
+        updated: timestamp,
+      },
+    };
+  });
+}
+
+export async function deleteAdminPilotMatch(
+  db: Database,
+  matchId: string,
+): Promise<boolean> {
+  return db.write(async (tx) => {
+    const result = await tx.run("DELETE FROM pilot_matches WHERE id=?", matchId);
+    return Number(result.changes) > 0;
+  });
 }

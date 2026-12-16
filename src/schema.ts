@@ -368,6 +368,23 @@ CREATE TABLE IF NOT EXISTS pilot_profiles(
   updated INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_pilot_profiles_area ON pilot_profiles(area, updated);
+CREATE TABLE IF NOT EXISTS pilot_matches(
+  id TEXT PRIMARY KEY,
+  participant_id TEXT NOT NULL REFERENCES pilot_profiles(user_id) ON DELETE CASCADE,
+  candidate_id TEXT NOT NULL REFERENCES pilot_profiles(user_id) ON DELETE CASCADE,
+  fit_points TEXT NOT NULL CHECK(length(trim(fit_points)) > 0),
+  difference_notes TEXT NOT NULL CHECK(length(trim(difference_notes)) > 0),
+  suggested_question TEXT NOT NULL CHECK(length(trim(suggested_question)) > 0),
+  admin_note TEXT NOT NULL DEFAULT '',
+  display_order INTEGER NOT NULL DEFAULT 1 CHECK(display_order BETWEEN 1 AND 20),
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL,
+  CHECK(participant_id <> candidate_id),
+  UNIQUE(participant_id, candidate_id)
+);
+CREATE INDEX IF NOT EXISTS idx_pilot_matches_participant ON pilot_matches(participant_id, display_order, created);
+CREATE INDEX IF NOT EXISTS idx_pilot_matches_candidate ON pilot_matches(candidate_id, created);
 CREATE TABLE IF NOT EXISTS pilot_events(
   id TEXT PRIMARY KEY,
   event_name TEXT NOT NULL CHECK(length(trim(event_name)) > 0),

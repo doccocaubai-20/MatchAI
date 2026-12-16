@@ -44,16 +44,24 @@ import { localQueries, type Database, type Queries } from "./queries.js";
 import { scrubPII, suggest, traitLabels, type Assistance } from "./ai.js";
 import { extractProfile } from "./profile-extract.js";
 import {
+  createAdminPilotMatch,
   createPilotAccessCode,
+  deleteAdminPilotMatch,
   getOwnPilotProfile,
   getPilotStatus,
+  listAdminPilotMatches,
   listConsentedPilotParticipants,
   listConsentedPilotProfiles,
   openPilotInvite,
+  PILOT_ALLOWED_AREAS,
   PILOT_DEFAULT_AREA,
   recordPilotConsent,
   saveOwnPilotProfile,
+  updateAdminPilotMatch,
+  validatePilotMatchCreateInput,
+  validatePilotMatchExplanationInput,
   validatePilotProfileInput,
+  type PilotArea,
 } from "./pilot.js";
 import { evaluateListingRisk, riskRules, type ListingRiskEvaluation } from "./risk.js";
 import { draftRoomListing } from "./assistant-listings.js";
@@ -5236,14 +5244,14 @@ export function createHttpApp(
         "Nhãn mã mời tối đa 120 ký tự.",
         422,
       );
-      const area =
-        data.area === undefined ? PILOT_DEFAULT_AREA : text(data.area).trim();
+      const rawArea = data.area === undefined ? PILOT_DEFAULT_AREA : data.area;
       need(
-        data.area === undefined ||
-          (typeof data.area === "string" && [...area].length >= 2 && [...area].length <= 50),
-        "Khu vực mặc định không hợp lệ.",
+        typeof rawArea === "string" &&
+          (PILOT_ALLOWED_AREAS as readonly string[]).includes(rawArea.trim()),
+        "Khu vực mặc định chỉ được chọn Hà Đông, Thanh Xuân hoặc Cầu Giấy.",
         422,
       );
+      const area = (rawArea as string).trim() as PilotArea;
       let expiresInDays: number | null | undefined = undefined;
       if (data.expires_in_days !== undefined) {
         if (data.expires_in_days === null) {
@@ -5285,6 +5293,77 @@ export function createHttpApp(
     async () => {
       const profiles = await listConsentedPilotProfiles(c);
       return { profiles, total: profiles.length };
+    },
+    true,
+  );
+
+  userRoute(
+    "get",
+    "/admin/pilot/matches",
+    async (_admin, req) => {
+      const participantId =
+        req.query.participant_id === undefined
+          ? undefined
+          : text(req.query.participant_id).trim();
+      const matches = await listAdminPilotMatches(c, participantId);
+      return { matches, total: matches.length };
+    },
+    true,
+  );
+
+  userRoute(
+    "post",
+    "/admin/pilot/matches",
+    async (admin, req) => {
+      const parsed = validatePilotMatchCreateInput(body(req));
+      need(parsed.ok, parsed.ok ? "" : parsed.detail, 422);
+      const outcome = await createAdminPilotMatch(c, admin.id, parsed.data);
+      if (!outcome.ok) {
+        if (outcome.code === "duplicate_match") {
+          throw new HttpError(409, "Cặp ghép này đã tồn tại.");
+        }
+        throw new HttpError(
+          400,
+          "Chỉ được ghép hai hồ sơ thử nghiệm khác nhau đã đồng ý hiển thị, đã hoàn tất hồ sơ và chưa bị khóa.",
+        );
+      }
+      return { match: outcome.match };
+    },
+    true,
+  );
+
+  userRoute(
+    "put",
+    "/admin/pilot/matches/:id",
+    async (_admin, req) => {
+      const id = param(req, "id").trim();
+      need(id.length > 0 && id.length <= 80, "Mã cặp ghép không hợp lệ.", 422);
+      const parsed = validatePilotMatchExplanationInput(body(req));
+      need(parsed.ok, parsed.ok ? "" : parsed.detail, 422);
+      const outcome = await updateAdminPilotMatch(c, id, parsed.data);
+      if (!outcome.ok) {
+        if (outcome.code === "not_found") {
+          throw new HttpError(404, "Không tìm thấy cặp ghép thử nghiệm.");
+        }
+        throw new HttpError(
+          409,
+          "Không thể cập nhật cặp ghép vì một trong hai người đã rút đồng ý, bị khóa hoặc chưa hoàn tất hồ sơ.",
+        );
+      }
+      return { match: outcome.match };
+    },
+    true,
+  );
+
+  userRoute(
+    "delete",
+    "/admin/pilot/matches/:id",
+    async (_admin, req) => {
+      const id = param(req, "id").trim();
+      need(id.length > 0 && id.length <= 80, "Mã cặp ghép không hợp lệ.", 422);
+      const deleted = await deleteAdminPilotMatch(c, id);
+      need(deleted, "Không tìm thấy cặp ghép thử nghiệm.", 404);
+      return { ok: true, id };
     },
     true,
   );

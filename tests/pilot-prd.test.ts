@@ -667,12 +667,12 @@ test("Pilot additive schema works idempotently with initializeCloudSchema on in-
     await initializeCloudSchema(client);
     const tables = await client.execute(
       `SELECT name FROM sqlite_master
-       WHERE type='table' AND name IN ('pilot_access_codes','pilot_participants','pilot_profiles','pilot_events')
+       WHERE type='table' AND name IN ('pilot_access_codes','pilot_participants','pilot_profiles','pilot_matches','pilot_events')
        ORDER BY name ASC`,
     );
     assert.deepEqual(
       tables.rows.map((r) => r.name),
-      ["pilot_access_codes", "pilot_events", "pilot_participants", "pilot_profiles"],
+      ["pilot_access_codes", "pilot_events", "pilot_matches", "pilot_participants", "pilot_profiles"],
     );
     const cols = await client.execute("PRAGMA table_info(pilot_participants)");
     const colNames = cols.rows.map((r) => String(r.name));
@@ -695,6 +695,23 @@ test("Pilot additive schema works idempotently with initializeCloudSchema on in-
       "completed_at",
     ]) {
       assert(profileColNames.includes(required), `Missing pilot_profiles column: ${required}`);
+    }
+    const matchCols = await client.execute("PRAGMA table_info(pilot_matches)");
+    const matchColNames = matchCols.rows.map((r) => String(r.name));
+    for (const required of [
+      "id",
+      "participant_id",
+      "candidate_id",
+      "fit_points",
+      "difference_notes",
+      "suggested_question",
+      "admin_note",
+      "display_order",
+      "created_by",
+      "created",
+      "updated",
+    ]) {
+      assert(matchColNames.includes(required), `Missing pilot_matches column: ${required}`);
     }
   } finally {
     client.close();
@@ -1122,5 +1139,321 @@ test("Pilot profile isolation: invisible to /discover and assistant; pre-existin
   assert.deepEqual(
     database.get<Record<string, unknown>>("SELECT * FROM profiles WHERE user_id=?", existingMe.user.id),
     existingLegacyBefore,
+  );
+});
+
+function sampleManualMatch(
+  participantId: string,
+  candidateId: string,
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    participant_id: participantId,
+    candidate_id: candidateId,
+    fit_points: "Cả hai đang tìm bạn ở ghép tại Hà Đông với ngân sách tương đồng.",
+    difference_notes: "Một bạn quen ngủ trước 23h, bạn còn lại đôi khi học khuya.",
+    suggested_question:
+      "Bạn thường sinh hoạt vào khung giờ nào, và bạn linh hoạt ra sao khi lịch sinh hoạt của bạn cùng phòng khác mình?",
+    admin_note: "Cặp đối chiếu thủ công đợt 1",
+    display_order: 1,
+    ...overrides,
+  };
+}
+
+test("Pilot invite code area allowlist & manual match admin-only access control", async (t) => {
+  const { database, session } = await setup(t);
+  const guest = session();
+  const admin = session();
+  const nonAdmin = session();
+
+  const adminMe = await register(admin, "Admin Match Auth", "admin-m-auth");
+  database.run("UPDATE users SET is_admin=1 WHERE id=?", adminMe.user.id);
+  const userMe = await register(nonAdmin, "User Thuong", "user-m-auth");
+
+  // Invite code creation defaults to Hà Đông, allows Thanh Xuân & Cầu Giấy, rejects unsupported areas.
+  const defCode = await admin<{ area: string }>("POST", "/admin/pilot/codes", { label: "Mặc định" });
+  assert.equal(defCode.area, "Hà Đông");
+  const txCode = await admin<{ area: string }>("POST", "/admin/pilot/codes", {
+    label: "Thanh Xuân",
+    area: "Thanh Xuân",
+  });
+  assert.equal(txCode.area, "Thanh Xuân");
+  const cgCode = await admin<{ area: string }>("POST", "/admin/pilot/codes", {
+    label: "Cầu Giấy",
+    area: "Cầu Giấy",
+  });
+  assert.equal(cgCode.area, "Cầu Giấy");
+  await admin("POST", "/admin/pilot/codes", { area: "Ba Đình" }, 422);
+  await admin("POST", "/admin/pilot/codes", { area: "   " }, 422);
+  await admin("POST", "/admin/pilot/codes", { area: 123 }, 422);
+
+  // Guest blocked (401) on all admin manual-match routes.
+  await guest("GET", "/admin/pilot/matches", undefined, 401);
+  await guest("POST", "/admin/pilot/matches", sampleManualMatch("a", "b"), 401);
+  await guest("PUT", "/admin/pilot/matches/m1", { fit_points: "a", difference_notes: "b", suggested_question: "c" }, 401);
+  await guest("DELETE", "/admin/pilot/matches/m1", undefined, 401);
+
+  // Non-admin blocked (403) on all admin manual-match routes.
+  await nonAdmin("GET", "/admin/pilot/matches", undefined, 403);
+  await nonAdmin("POST", "/admin/pilot/matches", sampleManualMatch(userMe.user.id, adminMe.user.id), 403);
+  await nonAdmin("PUT", "/admin/pilot/matches/m1", { fit_points: "a", difference_notes: "b", suggested_question: "c" }, 403);
+  await nonAdmin("DELETE", "/admin/pilot/matches/m1", undefined, 403);
+});
+
+test("Pilot manual matches: eligibility checks, CRUD, duplicate guard, and no email leak", async (t) => {
+  const { database, session } = await setup(t);
+  const admin = session();
+  const userA = session();
+  const userB = session();
+  const userPending = session();
+  const userDeclined = session();
+  const userNoProfile = session();
+  const userWithdrawn = session();
+  const userBanned = session();
+
+  const adminMe = await register(admin, "Admin Match CRUD", "admin-m-crud");
+  database.run("UPDATE users SET is_admin=1 WHERE id=?", adminMe.user.id);
+  const aMe = await register(userA, "An Eligible", "m-an");
+  const bMe = await register(userB, "Binh Eligible", "m-binh");
+  const pendingMe = await register(userPending, "Chua Dong Y", "m-pending");
+  const declinedMe = await register(userDeclined, "Da Tu Choi", "m-declined");
+  const noProfileMe = await register(userNoProfile, "Chua Dien Ho So", "m-noprof");
+  const withdrawnMe = await register(userWithdrawn, "Da Rut Dong Y", "m-withdrawn");
+  const bannedMe = await register(userBanned, "Tai Khoan Bi Khoa", "m-banned");
+
+  const { code } = await admin<{ code: string }>("POST", "/admin/pilot/codes", {
+    label: "Dot 3a CRUD",
+  });
+
+  // Enroll and prepare each user state.
+  await userA("POST", "/pilot/consent", { invite_code: code, consent: true });
+  await userA("PUT", "/pilot/profile", samplePilotProfile({ area: "Hà Đông" }));
+  await userB("POST", "/pilot/consent", { invite_code: code, consent: true });
+  await userB("PUT", "/pilot/profile", samplePilotProfile({ area: "Hà Đông", housing_status: "has_room" }));
+  await userDeclined("POST", "/pilot/consent", { invite_code: code, consent: false });
+  await userNoProfile("POST", "/pilot/consent", { invite_code: code, consent: true });
+  await userWithdrawn("POST", "/pilot/consent", { invite_code: code, consent: true });
+  await userWithdrawn("PUT", "/pilot/profile", samplePilotProfile({ area: "Hà Đông" }));
+  await userWithdrawn("POST", "/pilot/consent", { consent: false });
+  await userBanned("POST", "/pilot/consent", { invite_code: code, consent: true });
+  await userBanned("PUT", "/pilot/profile", samplePilotProfile({ area: "Hà Đông" }));
+  database.run("UPDATE users SET banned=1 WHERE id=?", bannedMe.user.id);
+
+  // Admin eligible profile list contains ONLY A and B, with zero emails.
+  const eligibleProfiles = await admin<{ profiles: { user_id: string }[]; total: number }>(
+    "GET",
+    "/admin/pilot/profiles",
+  );
+  assert.equal(eligibleProfiles.total, 2);
+  assert(!JSON.stringify(eligibleProfiles).includes("@pilot.test"));
+
+  // Ineligible match attempts must fail.
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(aMe.user.id, aMe.user.id), 422);
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(aMe.user.id, "missing-user-id"), 400);
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(aMe.user.id, pendingMe.user.id), 400);
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(aMe.user.id, declinedMe.user.id), 400);
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(aMe.user.id, noProfileMe.user.id), 400);
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(aMe.user.id, withdrawnMe.user.id), 400);
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(aMe.user.id, bannedMe.user.id), 400);
+
+  // Validation errors on explanation fields & display_order.
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(aMe.user.id, bMe.user.id, { fit_points: "  " }), 422);
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(aMe.user.id, bMe.user.id, { difference_notes: "" }), 422);
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(aMe.user.id, bMe.user.id, { suggested_question: "" }), 422);
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(aMe.user.id, bMe.user.id, { display_order: 0 }), 422);
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(aMe.user.id, bMe.user.id, { display_order: 21 }), 422);
+
+  // Create valid directed match A -> B.
+  const createdAB = await admin<{
+    match: {
+      id: string;
+      participant_id: string;
+      candidate_id: string;
+      fit_points: string;
+      difference_notes: string;
+      suggested_question: string;
+      admin_note: string;
+      display_order: number;
+      created: number;
+      updated: number;
+    };
+  }>("POST", "/admin/pilot/matches", sampleManualMatch(aMe.user.id, bMe.user.id));
+  assert(createdAB.match.id);
+  assert.equal(createdAB.match.participant_id, aMe.user.id);
+  assert.equal(createdAB.match.candidate_id, bMe.user.id);
+  assert(!JSON.stringify(createdAB).includes("@pilot.test"));
+  assert(!("email" in createdAB.match));
+  assert(!("score" in createdAB.match));
+
+  // Duplicate same-direction pair A -> B is rejected (409).
+  await admin("POST", "/admin/pilot/matches", sampleManualMatch(aMe.user.id, bMe.user.id), 409);
+
+  // Reverse direction B -> A is allowed as a separate directed record.
+  const createdBA = await admin<{ match: { id: string } }>(
+    "POST",
+    "/admin/pilot/matches",
+    sampleManualMatch(bMe.user.id, aMe.user.id, { display_order: 2 }),
+  );
+  assert(createdBA.match.id && createdBA.match.id !== createdAB.match.id);
+
+  // List all matches & filter by participant_id; no email exposed.
+  const allMatches = await admin<{ matches: Record<string, unknown>[]; total: number }>(
+    "GET",
+    "/admin/pilot/matches",
+  );
+  assert.equal(allMatches.total, 2);
+  assert(!JSON.stringify(allMatches).includes("@pilot.test"));
+
+  const onlyA = await admin<{ matches: { id: string; candidate_id: string }[]; total: number }>(
+    "GET",
+    `/admin/pilot/matches?participant_id=${aMe.user.id}`,
+  );
+  assert.equal(onlyA.total, 1);
+  assert.equal(onlyA.matches[0].id, createdAB.match.id);
+  assert.equal(onlyA.matches[0].candidate_id, bMe.user.id);
+
+  // Update A -> B explanation fields.
+  const updatedAB = await admin<{
+    match: {
+      id: string;
+      fit_points: string;
+      display_order: number;
+      created: number;
+      updated: number;
+    };
+  }>("PUT", `/admin/pilot/matches/${createdAB.match.id}`, {
+    fit_points: "Cả hai đều ưu tiên gần PTIT Hà Đông và ngân sách dưới 2,5 triệu.",
+    difference_notes: "Một bạn nấu ăn thường xuyên, bạn còn lại ăn ngoài nhiều hơn.",
+    suggested_question: "Hai bạn dự định chia việc dọn bếp thế nào nếu nấu ăn khác tần suất?",
+    admin_note: "Đã rà soát lần 2",
+    display_order: 2,
+  });
+  assert.equal(updatedAB.match.display_order, 2);
+  assert.equal(updatedAB.match.created, createdAB.match.created);
+  assert(updatedAB.match.updated >= createdAB.match.updated);
+  assert(!JSON.stringify(updatedAB).includes("@pilot.test"));
+
+  // Delete A -> B succeeds once, then 404 on repeat.
+  const deleted = await admin<{ ok: boolean; id: string }>(
+    "DELETE",
+    `/admin/pilot/matches/${createdAB.match.id}`,
+  );
+  assert.deepEqual(deleted, { ok: true, id: createdAB.match.id });
+  await admin("DELETE", `/admin/pilot/matches/${createdAB.match.id}`, undefined, 404);
+  await admin(
+    "PUT",
+    `/admin/pilot/matches/${createdAB.match.id}`,
+    {
+      fit_points: "x",
+      difference_notes: "y",
+      suggested_question: "z",
+    },
+    404,
+  );
+
+  const remaining = await admin<{ matches: { id: string }[]; total: number }>(
+    "GET",
+    "/admin/pilot/matches",
+  );
+  assert.equal(remaining.total, 1);
+  assert.equal(remaining.matches[0].id, createdBA.match.id);
+});
+
+test("Pilot manual matches: withdrawal and ban hide/block matches; isolation from /discover and assistant", async (t) => {
+  const { database, session } = await setup(t);
+  const admin = session();
+  const viewer = session();
+  const userA = session();
+  const userB = session();
+  const userC = session();
+
+  const adminMe = await register(admin, "Admin Match Iso", "admin-m-iso");
+  database.run("UPDATE users SET is_admin=1 WHERE id=?", adminMe.user.id);
+  await register(viewer, "Nguoi Xem 3a", "viewer-3a");
+  await savePublicProfile(viewer, "Nguoi Xem 3a");
+
+  const aMe = await register(userA, "An Cong Khai 3a", "m-iso-a");
+  await savePublicProfile(userA, "An Cong Khai 3a", { bio: "Ho so cong khai 3a" });
+  const aLegacyBefore = database.get<Record<string, unknown>>(
+    "SELECT * FROM profiles WHERE user_id=?",
+    aMe.user.id,
+  );
+  const bMe = await register(userB, "Binh Pilot 3a", "m-iso-b");
+  const cMe = await register(userC, "Chi Pilot 3a", "m-iso-c");
+
+  const { code } = await admin<{ code: string }>("POST", "/admin/pilot/codes", {
+    label: "Dot 3a Iso",
+  });
+  for (const [sess, area] of [
+    [userA, "Hà Đông"],
+    [userB, "Hà Đông"],
+    [userC, "Thanh Xuân"],
+  ] as const) {
+    await sess("POST", "/pilot/consent", { invite_code: code, consent: true });
+    await sess("PUT", "/pilot/profile", samplePilotProfile({ area }));
+  }
+
+  const fitMarker = "Giai-thich-thu-cong-bi-mat-3a-555";
+  const diffMarker = "Khac-biet-thu-cong-bi-mat-3a-666";
+  const matchAB = await admin<{ match: { id: string } }>(
+    "POST",
+    "/admin/pilot/matches",
+    sampleManualMatch(aMe.user.id, bMe.user.id, {
+      fit_points: fitMarker,
+      difference_notes: diffMarker,
+    }),
+  );
+  const matchBC = await admin<{ match: { id: string } }>(
+    "POST",
+    "/admin/pilot/matches",
+    sampleManualMatch(bMe.user.id, cMe.user.id),
+  );
+
+  // Manual match data must not leak into /api/discover or /api/assistant/chat, and A's legacy profile is untouched.
+  const discover = await viewer<Record<string, unknown>>("GET", "/discover?show_ineligible=true");
+  const discoverJson = JSON.stringify(discover);
+  assert(discoverJson.includes(aMe.user.id));
+  for (const forbidden of [bMe.user.id, cMe.user.id, fitMarker, diffMarker, "fit_points", "suggested_question"]) {
+    assert(!discoverJson.includes(forbidden), `Manual match leaked into /discover: ${forbidden}`);
+  }
+  const assistant = await viewer<Record<string, unknown>>("POST", "/assistant/chat", {
+    message: "Tìm bạn ở ghép Hà Đông dưới 3 triệu",
+  });
+  const assistantJson = JSON.stringify(assistant);
+  for (const forbidden of [bMe.user.id, cMe.user.id, fitMarker, diffMarker, "fit_points"]) {
+    assert(!assistantJson.includes(forbidden), `Manual match leaked into assistant: ${forbidden}`);
+  }
+  assert.deepEqual(
+    database.get<Record<string, unknown>>("SELECT * FROM profiles WHERE user_id=?", aMe.user.id),
+    aLegacyBefore,
+  );
+
+  // 1) When A withdraws consent: match A -> B is removed/hidden and cannot be edited or resurrected.
+  await userA("POST", "/pilot/consent", { consent: false });
+  let list = await admin<{ matches: { id: string }[]; total: number }>("GET", "/admin/pilot/matches");
+  assert.equal(list.total, 1);
+  assert.equal(list.matches[0].id, matchBC.match.id);
+  await admin(
+    "PUT",
+    `/admin/pilot/matches/${matchAB.match.id}`,
+    { fit_points: "a", difference_notes: "b", suggested_question: "c" },
+    404,
+  );
+  // Even if A re-accepts and creates a brand-new Pilot profile, the old deleted match does not reappear.
+  await userA("POST", "/pilot/consent", { invite_code: code, consent: true });
+  await userA("PUT", "/pilot/profile", samplePilotProfile({ area: "Cầu Giấy" }));
+  list = await admin<{ matches: { id: string }[]; total: number }>("GET", "/admin/pilot/matches");
+  assert.equal(list.total, 1);
+  assert.equal(list.matches[0].id, matchBC.match.id);
+
+  // 2) When C is banned: match B -> C disappears from admin listing and cannot be updated (409).
+  database.run("UPDATE users SET banned=1 WHERE id=?", cMe.user.id);
+  list = await admin<{ matches: { id: string }[]; total: number }>("GET", "/admin/pilot/matches");
+  assert.equal(list.total, 0);
+  await admin(
+    "PUT",
+    `/admin/pilot/matches/${matchBC.match.id}`,
+    { fit_points: "a", difference_notes: "b", suggested_question: "c" },
+    409,
   );
 });
