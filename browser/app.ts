@@ -47,6 +47,18 @@ import {
   bindLandingBehaviors,
   cleanupLandingEffects,
 } from "./landing.js";
+import {
+  capturePilotRouteFromLocation,
+  handlePilotAction,
+  handlePilotSubmit,
+  loadAdminPilotData,
+  loadPilotFlow,
+  pilotState,
+  renderAdminPilotPanel,
+  renderPilotPage,
+  resetPilotSessionState,
+  type PilotHostCallbacks,
+} from "./pilot-ui.js";
 
 type PublicView = "landing" | "auth" | "privacy";
 type AuthMode = "login" | "register" | "forgot" | "reset";
@@ -169,6 +181,7 @@ const titlemap = {
   profile: "Hồ sơ cá nhân",
   settings: "Cài đặt",
   admin: "Quản trị",
+  pilot: "Thử nghiệm tìm bạn ở ghép",
 };
 type Page = keyof typeof titlemap;
 const traits: {
@@ -284,6 +297,7 @@ const adminSections = {
   plans: "Nâng cấp",
   rewards: "Giới thiệu",
   results: "Kết quả",
+  pilot: "Thử nghiệm Pilot",
 } as const;
 type AdminSection = keyof typeof adminSections;
 const inviteDeclineReasons: Record<string, string> = {
@@ -565,6 +579,37 @@ async function api<T = unknown>(
 }
 const send = <T = unknown>(path: string, data: object = {}, method = "POST") =>
   api<T>(path, { method, body: JSON.stringify(data) });
+const pilotHost: PilotHostCallbacks = {
+  api,
+  send,
+  notify,
+  render,
+  getMe: () => S.me,
+  refreshMe: async () => {
+    await refreshMe();
+    return S.me;
+  },
+  logout: async () => {
+    await send("/logout");
+    S.me = null;
+    S.activity = null;
+    S.discover = null;
+    S.recommendations = null;
+    S.homeListings = null;
+    resetAdmin();
+    resetPilotSessionState();
+    await loadPilotFlow(pilotHost);
+    notify("Đã đăng xuất.");
+  },
+  exitToHome: () => {
+    resetPilotSessionState();
+    if (S.me) {
+      void setPage(afterAuthentication());
+    } else {
+      navigateToPublic("landing");
+    }
+  },
+};
 function notify(txt: string, bad = false) {
   $("#toast").innerHTML =
     `<div class="notification ${bad ? "bad" : ""}">${esc(txt)} <button aria-label="Đóng" onclick="document.querySelector('#toast').innerHTML=''">${svg(svgPaths.close, 14)}</button></div>`;
@@ -588,7 +633,9 @@ function setPage(page: Page, syncUrl = true) {
     const url = new URL(location.href);
     const before = url.href;
     const path = url.pathname.replace(/\/+$/, "").toLowerCase();
-    if (PUBLIC_ALIAS_PATHS.has(path)) url.pathname = "/";
+    if (PUBLIC_ALIAS_PATHS.has(path) || (page !== "pilot" && (path === "/pilot" || path.startsWith("/pilot/")))) {
+      url.pathname = "/";
+    }
     const value = page === "listings" ? "all" : page === "listing-detail" ? S.listingId : null;
     if (value) url.searchParams.set("tin", value);
     else url.searchParams.delete("tin");
@@ -3898,6 +3945,7 @@ function adminPage() {
     plans: overview.stats.pending_plans,
     rewards: overview.stats.pending_rewards,
     results: overview.stats.invite_feedback || 0,
+    pilot: pilotState.adminProfiles.length,
   };
   const sections = Object.entries(adminSections)
     .map(([key, label]) =>
@@ -3984,6 +4032,9 @@ function adminPage() {
       break;
     case "results":
       content = adminResultsSection();
+      break;
+    case "pilot":
+      content = renderAdminPilotPanel();
       break;
     case "risks":
       content = adminQueue(
@@ -4691,6 +4742,13 @@ function publicLandingHandlers() {
 }
 
 function render() {
+  if (S.page === "pilot") {
+    cleanupLandingEffects();
+    root.innerHTML = renderPilotPage(pilotHost);
+    const assistantMount = document.querySelector("#assistant-root");
+    if (assistantMount) assistantMount.innerHTML = "";
+    return;
+  }
   if (
     (!S.me && !isPublicListingPage(S.page)) ||
     (S.publicView === "auth" && S.loginMode === "reset")
@@ -4933,6 +4991,13 @@ async function loadPage(page: Page) {
       S.verificationQueue = verification;
       if (S.adminUserFilter === filter) S.adminUsers = users;
       S.inviteFeedbackStats = feedbackStats;
+      if (S.adminSection === "pilot" || !pilotState.adminLoaded) {
+        void loadAdminPilotData(pilotHost);
+      }
+    }
+    if (page === "pilot") {
+      await loadPilotFlow(pilotHost);
+      return;
     }
     if (page === "chat" && S.chatId) await loadChat(S.chatId);
     if (S.page !== page) return;
@@ -5709,6 +5774,7 @@ async function perform(action: string, el: HTMLElement) {
         S.studentCardPreview = null;
       }
       resetAdmin();
+      resetPilotSessionState();
       S.publicView = "auth";
       S.loginMode = "login";
       render();
@@ -5717,6 +5783,9 @@ async function perform(action: string, el: HTMLElement) {
     }
     if (action === "admin-section" && id && Object.hasOwn(adminSections, id)) {
       S.adminSection = id as AdminSection;
+      if (S.adminSection === "pilot") {
+        void loadAdminPilotData(pilotHost);
+      }
       render();
       return;
     }
@@ -7270,6 +7339,13 @@ document.addEventListener("click", async (e) => {
     openMenu.removeAttribute("open");
   }
 
+  const pilotBtn = e.target.closest<HTMLElement>("[data-pilot-action]");
+  if (pilotBtn) {
+    e.preventDefault();
+    void handlePilotAction(pilotBtn, pilotHost);
+    return;
+  }
+
   if (e.target.closest("a") && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) return;
   const nav = e.target.closest<HTMLElement>("[data-page]");
   const page = nav?.dataset.page;
@@ -7385,7 +7461,13 @@ document.addEventListener("change", (e) => {
   syncProfileProgressUi();
 });
 document.addEventListener("submit", (e) => {
-  if (!(e.target instanceof HTMLFormElement) || !e.target.id) return;
+  if (!(e.target instanceof HTMLFormElement)) return;
+  if (e.target.dataset.pilotForm) {
+    e.preventDefault();
+    void handlePilotSubmit(e.target, e.submitter ?? null, pilotHost);
+    return;
+  }
+  if (!e.target.id) return;
   e.preventDefault();
   if (e.target.id === "assistant-form") {
     const input = e.target.querySelector<HTMLInputElement>('input[name="assistant_message"]');
@@ -7468,6 +7550,7 @@ document.addEventListener("keydown", (e) => {
   } else if (S.dialog) closeDialog();
 });
 async function boot() {
+  const isPilotRoute = capturePilotRouteFromLocation();
   const url = new URL(location.href);
   const joinHouse = url.searchParams.get("join-house")?.trim();
   if (joinHouse && /^[A-Za-z0-9]{6,32}$/.test(joinHouse)) {
@@ -7526,12 +7609,22 @@ async function boot() {
   try {
     await refreshMe();
     S.googleEnabled = (await providers).google;
+    if (isPilotRoute) {
+      S.page = "pilot";
+      await loadPilotFlow(pilotHost);
+      return;
+    }
     if (await tryJoinPendingHouse()) return;
     if (listingPage) await setPage(listingPage, false);
     else await setPage(status === "linked" && S.me.profile.profile_complete ? "profile" : afterAuthentication());
   } catch (e) {
     S.googleEnabled = (await providers).google;
     S.me = null;
+    if (isPilotRoute) {
+      S.page = "pilot";
+      await loadPilotFlow(pilotHost);
+      return;
+    }
     if (S.pendingJoinCode) {
       S.publicView = "auth";
       S.loginMode = "login";
@@ -7560,6 +7653,11 @@ async function boot() {
     notify(messages[status], status !== "linked" && status !== "deleted" && status !== "register");
 }
 window.addEventListener("popstate", () => {
+  if (capturePilotRouteFromLocation()) {
+    S.page = "pilot";
+    void loadPilotFlow(pilotHost);
+    return;
+  }
   const page = listingPageFromUrl();
   const route = resolvePublicRouteFromUrl();
   if (route.view === "auth" && route.mode === "reset") {
@@ -7592,7 +7690,7 @@ setInterval(() => {
     loadPage(S.page);
 }, 12000);
 setInterval(() => {
-  if (S.me && !document.hidden && S.page !== "inbox") void refreshActivity();
+  if (S.me && !document.hidden && S.page !== "inbox" && S.page !== "pilot") void refreshActivity();
 }, 45000);
 
 export {};

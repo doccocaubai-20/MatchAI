@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -2691,5 +2691,72 @@ test("Pilot metrics: exact funnel/sufficiency/A-B math, exclusions, and zero PII
     abUsers[0].name,
   ]) {
     assert(!metricsJson.includes(canary), `Sensitive data leaked in /admin/pilot/metrics: ${canary}`);
+  }
+});
+
+test("Pilot page routing: /pilot and /pilot/:code return HTML with Referrer-Policy no-referrer, assets, and Vercel config", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "roommate-pilot-page-test-"));
+  const filename = join(root, "pilot.db");
+  const { app, database } = createApp(filename, false);
+  const server = app.listen(0, "127.0.0.1");
+  t.after(async () => {
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+    database.db.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address === "object");
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  const sampleCode = "SecretPilotCodeNotEchoed12345";
+  for (const path of [
+    "/pilot",
+    "/pilot/",
+    `/pilot/${sampleCode}`,
+    `/pilot/${sampleCode}/`,
+    `/Pilot/${sampleCode}`,
+  ]) {
+    const res = await fetch(baseUrl + path);
+    assert.equal(res.status, 200, `Expected 200 for ${path}`);
+    assert.equal(res.headers.get("referrer-policy"), "no-referrer", `Missing no-referrer on ${path}`);
+    assert.equal(res.headers.get("cache-control"), "no-store", `Missing no-store on ${path}`);
+    const html = await res.text();
+    assert(html.includes("/static/pilot.css"));
+    assert(html.includes("/static/app.js"));
+    assert(!html.includes(sampleCode));
+  }
+
+  const cssRes = await fetch(baseUrl + "/static/pilot.css");
+  assert.equal(cssRes.status, 200);
+  const jsRes = await fetch(baseUrl + "/static/pilot-ui.js");
+  assert.equal(jsRes.status, 200);
+
+  // Verify vercel.json rewrites & Referrer-Policy / Cache-Control headers for /pilot and /pilot/:code.
+  const vercelCfg = JSON.parse(await readFile("vercel.json", "utf8")) as {
+    rewrites: { source: string; destination: string }[];
+    headers: { source: string; headers: { key: string; value: string }[] }[];
+  };
+  assert(
+    vercelCfg.rewrites.some((r) => r.source === "/pilot" && r.destination === "/index.html"),
+    "Missing /pilot rewrite in vercel.json",
+  );
+  assert(
+    vercelCfg.rewrites.some((r) => r.source === "/pilot/:code" && r.destination === "/index.html"),
+    "Missing /pilot/:code rewrite in vercel.json",
+  );
+  for (const source of ["/pilot", "/pilot/(.*)"]) {
+    const rule = vercelCfg.headers.find((h) => h.source === source);
+    assert(rule, `Missing ${source} header rule in vercel.json`);
+    assert(
+      rule.headers.some((h) => h.key === "Referrer-Policy" && h.value === "no-referrer"),
+      `Missing Referrer-Policy: no-referrer on ${source} in vercel.json`,
+    );
+    assert(
+      rule.headers.some((h) => h.key === "Cache-Control" && h.value === "no-store"),
+      `Missing Cache-Control: no-store on ${source} in vercel.json`,
+    );
   }
 });

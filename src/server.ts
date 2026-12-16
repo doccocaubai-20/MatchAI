@@ -5626,6 +5626,11 @@ export function createHttpApp(
     next(new HttpError(404, "Not found")),
   );
   if (serveAssets) {
+    app.get(/^\/pilot(?:\/[^/]+)?\/?$/i, (_req, res) => {
+      res.set("Referrer-Policy", "no-referrer");
+      res.set("Cache-Control", "no-store");
+      res.sendFile(join(ROOT, "static", "index.html"), { cacheControl: false });
+    });
     app.get("/{*path}", (_req, res) =>
       res.sendFile(join(ROOT, "static", "index.html"), { cacheControl: false }),
     );

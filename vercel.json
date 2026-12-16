@@ -4,8 +4,26 @@
   "regions": ["hnd1"],
   "buildCommand": "npm run build:vercel",
   "outputDirectory": "dist/vercel-public",
+  "headers": [
+    {
+      "source": "/pilot",
+      "headers": [
+        { "key": "Referrer-Policy", "value": "no-referrer" },
+        { "key": "Cache-Control", "value": "no-store" }
+      ]
+    },
+    {
+      "source": "/pilot/(.*)",
+      "headers": [
+        { "key": "Referrer-Policy", "value": "no-referrer" },
+        { "key": "Cache-Control", "value": "no-store" }
+      ]
+    }
+  ],
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api/router?__rm_path=:path*" },
+    { "source": "/pilot", "destination": "/index.html" },
+    { "source": "/pilot/:code", "destination": "/index.html" },
     { "source": "/pass-do", "destination": "/index.html" },
     { "source": "/tin-o-ghep", "destination": "/index.html" },
     { "source": "/tim-phong", "destination": "/index.html" },

@@ -686,3 +686,306 @@ export type AssistantResponse =
       type: "error";
       text: string;
     };
+
+export type PilotArea = "Hà Đông" | "Thanh Xuân" | "Cầu Giấy";
+export type PilotHousingStatus = "has_room" | "need_room" | "flexible";
+export type PilotConsentStatus = "pending" | "accepted" | "declined" | "withdrawn";
+export type PilotUnderstanding =
+  | "very_clear"
+  | "somewhat_clear"
+  | "not_clear"
+  | "not_applicable";
+
+export interface PilotInviteCheckDto {
+  valid: true;
+  area_default: PilotArea | string;
+  purpose: string;
+  data_notice: string;
+  disclosure: string;
+}
+
+export interface PilotStatusDto {
+  enrolled: boolean;
+  consent_status: PilotConsentStatus;
+  consent_at: number | null;
+  first_accepted_at: number | null;
+  withdrawn_at: number | null;
+  access_code_id: string | null;
+  updated: number | null;
+}
+
+export interface PilotProfileDto {
+  user_id: string;
+  housing_status: PilotHousingStatus;
+  move_in_days: number;
+  budget_min: number;
+  budget_max: number;
+  area: PilotArea;
+  habits: Record<Habit, number>;
+  tolerances: Record<Habit, [number, number]>;
+  gender: "Nam" | "Nữ" | "Khác" | "Không công khai";
+  preferred_gender: "Nam" | "Nữ" | "Khác" | "Không quan trọng";
+  smoking: boolean;
+  no_smoking: boolean;
+  pets: boolean;
+  no_pets: boolean;
+  must_have_note: string;
+  school: string;
+  bio: string;
+  profile_complete: boolean;
+  completed_at: number;
+  created: number;
+  updated: number;
+}
+
+export interface PilotProfileResponseDto {
+  profile: PilotProfileDto | null;
+  profile_complete: boolean;
+}
+
+export interface PilotSuggestionCandidateDto {
+  user_id: string;
+  name: string;
+  housing_status: PilotHousingStatus;
+  move_in_days: number;
+  budget_min: number;
+  budget_max: number;
+  area: PilotArea;
+  habits: Record<Habit, number>;
+  tolerances: Record<Habit, [number, number]>;
+  gender: string;
+  preferred_gender: string;
+  smoking: boolean;
+  no_smoking: boolean;
+  pets: boolean;
+  no_pets: boolean;
+  must_have_note: string;
+  school: string;
+  bio: string;
+}
+
+export interface PilotSuggestionItemDto {
+  match_id: string;
+  candidate: PilotSuggestionCandidateDto;
+  explanation?: {
+    fit_points: string;
+    difference_notes: string;
+    suggested_question: string;
+  };
+}
+
+export interface PilotSuggestionsDto {
+  match_bucket: "zero" | "one" | "two_or_more";
+  match_count: number;
+  ab_eligible: boolean;
+  variant: "A" | "B" | null;
+  suggestions: PilotSuggestionItemDto[];
+  disclosure?: string;
+}
+
+export interface PilotSentInviteDto {
+  id: string;
+  match_id: string;
+  recipient_id: string;
+  recipient_name: string;
+  recipient_area: PilotArea;
+  status: "pending" | "accepted" | "declined";
+  sender_reason: string;
+  explanation_understanding: PilotUnderstanding | null;
+  created: number;
+  responded_at: number | null;
+  updated: number;
+  contact_email?: string;
+}
+
+export interface PilotReceivedInviteDto {
+  id: string;
+  match_id: string;
+  sender_id: string;
+  sender_name: string;
+  sender_area: PilotArea;
+  sender_profile: PilotSuggestionCandidateDto;
+  status: "pending" | "accepted" | "declined";
+  recipient_reason: string;
+  created: number;
+  responded_at: number | null;
+  updated: number;
+  contact_email?: string;
+}
+
+export interface PilotSkipDto {
+  id: string;
+  match_id: string;
+  candidate_id: string;
+  candidate_name: string;
+  candidate_area: PilotArea;
+  reason: string;
+  explanation_understanding: PilotUnderstanding | null;
+  created: number;
+  updated: number;
+}
+
+export interface PilotInvitesBoxDto {
+  sent: PilotSentInviteDto[];
+  received: PilotReceivedInviteDto[];
+  skips: PilotSkipDto[];
+}
+
+export interface PilotAdminCreatedCodeDto {
+  id: string;
+  code: string;
+  label: string;
+  area: PilotArea;
+  active: boolean;
+  expires: number | null;
+  created: number;
+}
+
+export interface PilotAdminParticipantDto {
+  user_id: string;
+  name: string;
+  access_code_id: string;
+  access_code_label: string;
+  area_default: string;
+  consent_status: "accepted";
+  consent_at: number;
+  first_accepted_at: number | null;
+  profile_complete: boolean;
+  created: number;
+  updated: number;
+}
+
+export interface PilotAdminProfileDto extends PilotProfileDto {
+  name: string;
+  access_code_id: string;
+  access_code_label: string;
+  consent_status: "accepted";
+  consent_at: number;
+  first_accepted_at: number | null;
+}
+
+export interface PilotAdminMatchDto {
+  id: string;
+  participant_id: string;
+  participant_name: string;
+  participant_area: PilotArea;
+  candidate_id: string;
+  candidate_name: string;
+  candidate_area: PilotArea;
+  fit_points: string;
+  difference_notes: string;
+  suggested_question: string;
+  admin_note: string;
+  display_order: number;
+  created_by: string | null;
+  created: number;
+  updated: number;
+}
+
+export interface PilotAdminShortageReasonDto {
+  user_id: string;
+  name: string;
+  area: PilotArea;
+  reason: string;
+  updated_by: string | null;
+  created: number;
+  updated: number;
+}
+
+export interface PilotCohortRateDto {
+  numerator: number;
+  denominator: number;
+  rate: number | null;
+}
+
+export interface PilotUnderstandingBreakdownDto {
+  very_clear: number;
+  somewhat_clear: number;
+  not_clear: number;
+  not_applicable: number;
+  not_answered: number;
+}
+
+export interface PilotAdminMetricsDto {
+  snapshot_at: number;
+  funnel: {
+    event_counts: {
+      invite_opened_total: number;
+      invite_opened_anonymous: number;
+      invite_opened_authenticated: number;
+    };
+    unique_users_by_event: {
+      authenticated_opened_invite: number;
+      ever_accepted_consent: number;
+      first_profile_completed: number;
+      viewed_suggestions: number;
+      sent_at_least_one_invite: number;
+      ever_withdrawn_consent: number;
+    };
+    current_consent_snapshot: {
+      accepted: number;
+      accepted_unbanned: number;
+      initial_declined: number;
+      withdrawn: number;
+    };
+    identified_cohort_rates: {
+      accepted_to_profile_completed: PilotCohortRateDto;
+      profile_completed_to_suggestions_viewed: PilotCohortRateDto;
+      suggestions_viewed_to_invite_sent: PilotCohortRateDto;
+      accepted_to_invite_sent: PilotCohortRateDto;
+    };
+    uncomputable_rates: {
+      open_to_consent: {
+        rate: null;
+        reason: string;
+      };
+    };
+  };
+  match_sufficiency: {
+    eligible_completed_profiles: number;
+    buckets: {
+      zero: { count: number; rate: number | null };
+      one: { count: number; rate: number | null };
+      two_or_more: { count: number; rate: number | null };
+    };
+    shortage_notes: {
+      insufficient_profiles_total: number;
+      recorded_notes_count: number;
+      unrecorded_count: number;
+      privacy_note: string;
+    };
+  };
+  ab_comparison: {
+    excluded_below_two_matches: number;
+    variants: Record<
+      "A" | "B",
+      {
+        assigned_eligible_users: number;
+        assigned_not_yet_viewed: number;
+        viewed_suggestions_users: number;
+        sent_invite_users: number;
+        invite_rate: number | null;
+      }
+    >;
+    feedback_summary: {
+      invites: {
+        total_records: number;
+        with_sender_reason_count: number;
+        without_sender_reason_count: number;
+        responded_count: number;
+        with_recipient_reason_count: number;
+      };
+      skips: {
+        total_records: number;
+        with_reason_count: number;
+        without_reason_count: number;
+      };
+      explanation_understanding: {
+        overall: PilotUnderstandingBreakdownDto;
+        by_variant: Record<"A" | "B", PilotUnderstandingBreakdownDto>;
+      };
+      free_text_privacy_note: string;
+    };
+    limitations_note: string;
+  };
+}
