@@ -344,6 +344,30 @@ CREATE TABLE IF NOT EXISTS pilot_participants(
   updated INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_pilot_participants_consent ON pilot_participants(consent_status, updated);
+CREATE TABLE IF NOT EXISTS pilot_profiles(
+  user_id TEXT PRIMARY KEY REFERENCES pilot_participants(user_id) ON DELETE CASCADE,
+  housing_status TEXT NOT NULL CHECK(housing_status IN ('has_room','need_room','flexible')),
+  move_in_days INTEGER NOT NULL CHECK(move_in_days BETWEEN 0 AND 365),
+  budget_min INTEGER NOT NULL CHECK(budget_min >= 300),
+  budget_max INTEGER NOT NULL CHECK(budget_max >= budget_min AND budget_max <= 30000),
+  area TEXT NOT NULL DEFAULT 'Hà Đông' CHECK(area IN ('Hà Đông','Thanh Xuân','Cầu Giấy')),
+  habits TEXT NOT NULL,
+  tolerances TEXT NOT NULL,
+  gender TEXT NOT NULL DEFAULT 'Không công khai' CHECK(gender IN ('Nam','Nữ','Khác','Không công khai')),
+  preferred_gender TEXT NOT NULL DEFAULT 'Không quan trọng' CHECK(preferred_gender IN ('Nam','Nữ','Khác','Không quan trọng')),
+  smoking INTEGER NOT NULL DEFAULT 0 CHECK(smoking IN (0,1)),
+  no_smoking INTEGER NOT NULL DEFAULT 0 CHECK(no_smoking IN (0,1)),
+  pets INTEGER NOT NULL DEFAULT 0 CHECK(pets IN (0,1)),
+  no_pets INTEGER NOT NULL DEFAULT 0 CHECK(no_pets IN (0,1)),
+  must_have_note TEXT NOT NULL DEFAULT '',
+  school TEXT NOT NULL DEFAULT '',
+  bio TEXT NOT NULL DEFAULT '',
+  profile_complete INTEGER NOT NULL DEFAULT 1 CHECK(profile_complete IN (0,1)),
+  completed_at INTEGER NOT NULL,
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pilot_profiles_area ON pilot_profiles(area, updated);
 CREATE TABLE IF NOT EXISTS pilot_events(
   id TEXT PRIMARY KEY,
   event_name TEXT NOT NULL CHECK(length(trim(event_name)) > 0),

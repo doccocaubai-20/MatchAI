@@ -1,8 +1,31 @@
 import { createHash, randomBytes } from "node:crypto";
 import { now, uid } from "./db.js";
+import { HABITS, type Ratings, type Tolerances } from "./matching.js";
 import type { Database, Queries } from "./queries.js";
 
 export const PILOT_DEFAULT_AREA = "Hà Đông";
+export const PILOT_ALLOWED_AREAS = ["Hà Đông", "Thanh Xuân", "Cầu Giấy"] as const;
+export type PilotArea = (typeof PILOT_ALLOWED_AREAS)[number];
+export const PILOT_HOUSING_STATUSES = [
+  "has_room",
+  "need_room",
+  "flexible",
+] as const;
+export type PilotHousingStatus = (typeof PILOT_HOUSING_STATUSES)[number];
+export const PILOT_GENDERS = [
+  "Nam",
+  "Nữ",
+  "Khác",
+  "Không công khai",
+] as const;
+export type PilotGender = (typeof PILOT_GENDERS)[number];
+export const PILOT_PREFERRED_GENDERS = [
+  "Nam",
+  "Nữ",
+  "Khác",
+  "Không quan trọng",
+] as const;
+export type PilotPreferredGender = (typeof PILOT_PREFERRED_GENDERS)[number];
 export const PILOT_DEFAULT_CODE_TTL_DAYS = 30;
 const DAY_SECONDS = 86400;
 const PILOT_CODE_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
@@ -21,7 +44,8 @@ export type PilotEventName =
   | "invite_opened"
   | "consent_accepted"
   | "consent_declined"
-  | "consent_withdrawn";
+  | "consent_withdrawn"
+  | "profile_completed";
 
 export interface PilotAccessCodeRow {
   id: string;
@@ -59,8 +83,291 @@ export interface PilotConsentedParticipant {
   consent_status: "accepted";
   consent_at: number;
   first_accepted_at: number | null;
+  profile_complete: boolean;
   created: number;
   updated: number;
+}
+
+export interface PilotProfileInput {
+  housing_status: PilotHousingStatus;
+  move_in_days: number;
+  budget_min: number;
+  budget_max: number;
+  area: PilotArea;
+  habits: Ratings;
+  tolerances: Tolerances;
+  gender: PilotGender;
+  preferred_gender: PilotPreferredGender;
+  smoking: boolean;
+  no_smoking: boolean;
+  pets: boolean;
+  no_pets: boolean;
+  must_have_note: string;
+  school: string;
+  bio: string;
+}
+
+export interface PilotProfile extends PilotProfileInput {
+  user_id: string;
+  profile_complete: boolean;
+  completed_at: number;
+  created: number;
+  updated: number;
+}
+
+export interface PilotAdminProfile extends PilotProfile {
+  name: string;
+  access_code_id: string;
+  access_code_label: string;
+  consent_status: "accepted";
+  consent_at: number;
+  first_accepted_at: number | null;
+}
+
+interface PilotProfileRow {
+  user_id: string;
+  housing_status: PilotHousingStatus;
+  move_in_days: number;
+  budget_min: number;
+  budget_max: number;
+  area: PilotArea;
+  habits: string;
+  tolerances: string;
+  gender: PilotGender;
+  preferred_gender: PilotPreferredGender;
+  smoking: number;
+  no_smoking: number;
+  pets: number;
+  no_pets: number;
+  must_have_note: string;
+  school: string;
+  bio: string;
+  profile_complete: number;
+  completed_at: number;
+  created: number;
+  updated: number;
+}
+
+interface PilotAdminProfileRow extends PilotProfileRow {
+  name: string;
+  access_code_id: string;
+  access_code_label: string;
+  consent_status: "accepted";
+  consent_at: number;
+  first_accepted_at: number | null;
+}
+
+export type PilotProfileValidationResult =
+  | { ok: true; data: PilotProfileInput }
+  | { ok: false; detail: string };
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isRatingInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= 5;
+}
+
+function mapPilotProfileRow(row: PilotProfileRow): PilotProfile {
+  return {
+    user_id: row.user_id,
+    housing_status: row.housing_status,
+    move_in_days: row.move_in_days,
+    budget_min: row.budget_min,
+    budget_max: row.budget_max,
+    area: row.area,
+    habits: JSON.parse(row.habits) as Ratings,
+    tolerances: JSON.parse(row.tolerances) as Tolerances,
+    gender: row.gender,
+    preferred_gender: row.preferred_gender,
+    smoking: Boolean(row.smoking),
+    no_smoking: Boolean(row.no_smoking),
+    pets: Boolean(row.pets),
+    no_pets: Boolean(row.no_pets),
+    must_have_note: row.must_have_note,
+    school: row.school,
+    bio: row.bio,
+    profile_complete: Boolean(row.profile_complete),
+    completed_at: row.completed_at,
+    created: row.created,
+    updated: row.updated,
+  };
+}
+
+export function validatePilotProfileInput(
+  raw: unknown,
+): PilotProfileValidationResult {
+  if (!isPlainObject(raw)) {
+    return { ok: false, detail: "Dữ liệu hồ sơ phải là một đối tượng JSON." };
+  }
+
+  const housingStatus = raw.housing_status;
+  if (
+    typeof housingStatus !== "string" ||
+    !(PILOT_HOUSING_STATUSES as readonly string[]).includes(housingStatus)
+  ) {
+    return { ok: false, detail: "Tình trạng chỗ ở không hợp lệ." };
+  }
+
+  const moveInDays = raw.move_in_days;
+  if (
+    typeof moveInDays !== "number" ||
+    !Number.isSafeInteger(moveInDays) ||
+    moveInDays < 0 ||
+    moveInDays > 365
+  ) {
+    return {
+      ok: false,
+      detail: "Thời điểm dự kiến chuyển vào phải là số nguyên từ 0 đến 365 ngày.",
+    };
+  }
+
+  const budgetMin = raw.budget_min;
+  const budgetMax = raw.budget_max;
+  if (
+    typeof budgetMin !== "number" ||
+    !Number.isSafeInteger(budgetMin) ||
+    typeof budgetMax !== "number" ||
+    !Number.isSafeInteger(budgetMax) ||
+    budgetMin < 300 ||
+    budgetMin > budgetMax ||
+    budgetMax > 30000
+  ) {
+    return {
+      ok: false,
+      detail: "Ngân sách cần là số nguyên từ 300 đến 30000 nghìn đồng/tháng và mức tối thiểu không vượt mức tối đa.",
+    };
+  }
+
+  const rawArea = raw.area === undefined ? PILOT_DEFAULT_AREA : raw.area;
+  if (typeof rawArea !== "string") {
+    return { ok: false, detail: "Khu vực chỉ được chọn Hà Đông, Thanh Xuân hoặc Cầu Giấy." };
+  }
+  const area = rawArea.trim();
+  if (!(PILOT_ALLOWED_AREAS as readonly string[]).includes(area)) {
+    return { ok: false, detail: "Khu vực chỉ được chọn Hà Đông, Thanh Xuân hoặc Cầu Giấy." };
+  }
+
+  if (!isPlainObject(raw.habits)) {
+    return { ok: false, detail: "Thói quen sinh hoạt cần đủ bốn tiêu chí." };
+  }
+  const habitKeys = Object.keys(raw.habits);
+  if (
+    habitKeys.length !== HABITS.length ||
+    !HABITS.every((key) => key in (raw.habits as Record<string, unknown>))
+  ) {
+    return { ok: false, detail: "Thói quen sinh hoạt cần đủ bốn tiêu chí." };
+  }
+  const habits = {} as Ratings;
+  for (const key of HABITS) {
+    const val = raw.habits[key];
+    if (!isRatingInt(val)) {
+      return { ok: false, detail: `Thói quen ${key} cần là số nguyên từ 1 đến 5.` };
+    }
+    habits[key] = val;
+  }
+
+  if (!isPlainObject(raw.tolerances)) {
+    return { ok: false, detail: "Điều kiện chấp nhận cần đủ bốn tiêu chí." };
+  }
+  const tolKeys = Object.keys(raw.tolerances);
+  if (
+    tolKeys.length !== HABITS.length ||
+    !HABITS.every((key) => key in (raw.tolerances as Record<string, unknown>))
+  ) {
+    return { ok: false, detail: "Điều kiện chấp nhận cần đủ bốn tiêu chí." };
+  }
+  const tolerances = {} as Tolerances;
+  for (const key of HABITS) {
+    const val = raw.tolerances[key];
+    if (
+      !Array.isArray(val) ||
+      val.length !== 2 ||
+      !isRatingInt(val[0]) ||
+      !isRatingInt(val[1]) ||
+      val[0] > val[1]
+    ) {
+      return { ok: false, detail: `Khoảng chấp nhận ${key} không hợp lệ.` };
+    }
+    tolerances[key] = [val[0], val[1]];
+  }
+
+  const rawGender = raw.gender === undefined ? "Không công khai" : raw.gender;
+  if (
+    typeof rawGender !== "string" ||
+    !(PILOT_GENDERS as readonly string[]).includes(rawGender)
+  ) {
+    return { ok: false, detail: "Giới tính không hợp lệ." };
+  }
+
+  const rawPreferredGender =
+    raw.preferred_gender === undefined ? "Không quan trọng" : raw.preferred_gender;
+  if (
+    typeof rawPreferredGender !== "string" ||
+    !(PILOT_PREFERRED_GENDERS as readonly string[]).includes(rawPreferredGender)
+  ) {
+    return { ok: false, detail: "Tùy chọn giới tính bạn ở ghép không hợp lệ." };
+  }
+
+  if (
+    typeof raw.smoking !== "boolean" ||
+    typeof raw.no_smoking !== "boolean" ||
+    typeof raw.pets !== "boolean" ||
+    typeof raw.no_pets !== "boolean"
+  ) {
+    return {
+      ok: false,
+      detail: "Các điều kiện bắt buộc về hút thuốc và thú cưng phải là giá trị đúng hoặc sai.",
+    };
+  }
+  if (raw.smoking && raw.no_smoking) {
+    return {
+      ok: false,
+      detail: "Bạn không thể vừa hút thuốc vừa loại trừ toàn bộ người hút thuốc.",
+    };
+  }
+  if (raw.pets && raw.no_pets) {
+    return {
+      ok: false,
+      detail: "Bạn không thể vừa nuôi thú cưng vừa loại trừ toàn bộ thú cưng.",
+    };
+  }
+
+  const rawNote = raw.must_have_note === undefined ? "" : raw.must_have_note;
+  if (typeof rawNote !== "string" || [...rawNote.trim()].length > 300) {
+    return { ok: false, detail: "Ghi chú điều kiện bắt buộc tối đa 300 ký tự." };
+  }
+  const rawSchool = raw.school === undefined ? "" : raw.school;
+  if (typeof rawSchool !== "string" || [...rawSchool.trim()].length > 120) {
+    return { ok: false, detail: "Tên trường học tối đa 120 ký tự." };
+  }
+  const rawBio = raw.bio === undefined ? "" : raw.bio;
+  if (typeof rawBio !== "string" || [...rawBio.trim()].length > 500) {
+    return { ok: false, detail: "Giới thiệu ngắn tối đa 500 ký tự." };
+  }
+
+  return {
+    ok: true,
+    data: {
+      housing_status: housingStatus as PilotHousingStatus,
+      move_in_days: moveInDays,
+      budget_min: budgetMin,
+      budget_max: budgetMax,
+      area: area as PilotArea,
+      habits,
+      tolerances,
+      gender: rawGender as PilotGender,
+      preferred_gender: rawPreferredGender as PilotPreferredGender,
+      smoking: raw.smoking,
+      no_smoking: raw.no_smoking,
+      pets: raw.pets,
+      no_pets: raw.no_pets,
+      must_have_note: rawNote.trim(),
+      school: rawSchool.trim(),
+      bio: rawBio.trim(),
+    },
+  };
 }
 
 export function hashPilotCode(rawCode: string): string {
@@ -273,6 +580,10 @@ export async function recordPilotConsent(
         const preservedFirstAccepted =
           existing.first_accepted_at ?? existing.consent_at;
         await tx.run(
+          "DELETE FROM pilot_profiles WHERE user_id=?",
+          params.userId,
+        );
+        await tx.run(
           `UPDATE pilot_participants
            SET consent_status='withdrawn', consent_at=?, first_accepted_at=?, withdrawn_at=?, updated=?
            WHERE user_id=?`,
@@ -449,14 +760,207 @@ export async function recordPilotConsent(
 export async function listConsentedPilotParticipants(
   q: Queries,
 ): Promise<PilotConsentedParticipant[]> {
-  return q.all<PilotConsentedParticipant>(
+  const rows = await q.all<
+    Omit<PilotConsentedParticipant, "profile_complete"> & {
+      profile_complete: number | null;
+    }
+  >(
     `SELECT pp.user_id, u.name, pp.access_code_id, pc.label AS access_code_label,
             pc.area AS area_default, pp.consent_status, pp.consent_at, pp.first_accepted_at,
+            COALESCE(pr.profile_complete, 0) AS profile_complete,
             pp.created, pp.updated
      FROM pilot_participants pp
      JOIN users u ON u.id=pp.user_id
      JOIN pilot_access_codes pc ON pc.id=pp.access_code_id
+     LEFT JOIN pilot_profiles pr ON pr.user_id=pp.user_id
      WHERE pp.consent_status='accepted' AND u.banned=0
      ORDER BY pp.consent_at DESC, pp.user_id ASC`,
   );
+  return rows.map((row) => ({
+    ...row,
+    profile_complete: Boolean(row.profile_complete),
+  }));
+}
+
+export type PilotProfileReadResult =
+  | { ok: true; profile: PilotProfile | null; profile_complete: boolean }
+  | { ok: false; code: "not_consented" };
+
+export async function getOwnPilotProfile(
+  q: Queries,
+  userId: string,
+): Promise<PilotProfileReadResult> {
+  const participant = await q.get<{ consent_status: PilotConsentStatus }>(
+    "SELECT consent_status FROM pilot_participants WHERE user_id=?",
+    userId,
+  );
+  if (!participant || participant.consent_status !== "accepted") {
+    return { ok: false, code: "not_consented" };
+  }
+  const row = await q.get<PilotProfileRow>(
+    `SELECT user_id, housing_status, move_in_days, budget_min, budget_max, area,
+            habits, tolerances, gender, preferred_gender, smoking, no_smoking, pets, no_pets,
+            must_have_note, school, bio, profile_complete, completed_at, created, updated
+     FROM pilot_profiles
+     WHERE user_id=?`,
+    userId,
+  );
+  if (!row) {
+    return { ok: true, profile: null, profile_complete: false };
+  }
+  const profile = mapPilotProfileRow(row);
+  return { ok: true, profile, profile_complete: profile.profile_complete };
+}
+
+export type PilotProfileSaveResult =
+  | { ok: true; profile: PilotProfile; profile_complete: boolean }
+  | { ok: false; code: "not_consented" };
+
+export async function saveOwnPilotProfile(
+  db: Database,
+  userId: string,
+  input: PilotProfileInput,
+): Promise<PilotProfileSaveResult> {
+  const timestamp = now();
+  return db.write(async (tx) => {
+    const participant = await tx.get<{
+      consent_status: PilotConsentStatus;
+      access_code_id: string;
+    }>(
+      "SELECT consent_status, access_code_id FROM pilot_participants WHERE user_id=?",
+      userId,
+    );
+    if (!participant || participant.consent_status !== "accepted") {
+      return { ok: false, code: "not_consented" };
+    }
+
+    const existing = await tx.get<{
+      profile_complete: number;
+      completed_at: number;
+      created: number;
+    }>(
+      "SELECT profile_complete, completed_at, created FROM pilot_profiles WHERE user_id=?",
+      userId,
+    );
+
+    const completedAt = existing ? existing.completed_at : timestamp;
+    const createdAt = existing ? existing.created : timestamp;
+
+    if (existing) {
+      await tx.run(
+        `UPDATE pilot_profiles
+         SET housing_status=?, move_in_days=?, budget_min=?, budget_max=?, area=?,
+             habits=?, tolerances=?, gender=?, preferred_gender=?,
+             smoking=?, no_smoking=?, pets=?, no_pets=?,
+             must_have_note=?, school=?, bio=?, profile_complete=1, updated=?
+         WHERE user_id=?`,
+        input.housing_status,
+        input.move_in_days,
+        input.budget_min,
+        input.budget_max,
+        input.area,
+        JSON.stringify(input.habits),
+        JSON.stringify(input.tolerances),
+        input.gender,
+        input.preferred_gender,
+        Number(input.smoking),
+        Number(input.no_smoking),
+        Number(input.pets),
+        Number(input.no_pets),
+        input.must_have_note,
+        input.school,
+        input.bio,
+        timestamp,
+        userId,
+      );
+    } else {
+      await tx.run(
+        `INSERT INTO pilot_profiles(
+           user_id, housing_status, move_in_days, budget_min, budget_max, area,
+           habits, tolerances, gender, preferred_gender,
+           smoking, no_smoking, pets, no_pets,
+           must_have_note, school, bio, profile_complete, completed_at, created, updated
+         ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        userId,
+        input.housing_status,
+        input.move_in_days,
+        input.budget_min,
+        input.budget_max,
+        input.area,
+        JSON.stringify(input.habits),
+        JSON.stringify(input.tolerances),
+        input.gender,
+        input.preferred_gender,
+        Number(input.smoking),
+        Number(input.no_smoking),
+        Number(input.pets),
+        Number(input.no_pets),
+        input.must_have_note,
+        input.school,
+        input.bio,
+        1,
+        completedAt,
+        createdAt,
+        timestamp,
+      );
+    }
+
+    if (!existing || !existing.profile_complete) {
+      const alreadyRecorded = await tx.get<{ id: string }>(
+        "SELECT id FROM pilot_events WHERE user_id=? AND event_name='profile_completed' LIMIT 1",
+        userId,
+      );
+      if (!alreadyRecorded) {
+        await recordPilotEvent(tx, {
+          eventName: "profile_completed",
+          userId,
+          accessCodeId: participant.access_code_id,
+          metadata: {},
+          timestamp,
+        });
+      }
+    }
+
+    return {
+      ok: true,
+      profile_complete: true,
+      profile: {
+        user_id: userId,
+        ...input,
+        profile_complete: true,
+        completed_at: completedAt,
+        created: createdAt,
+        updated: timestamp,
+      },
+    };
+  });
+}
+
+export async function listConsentedPilotProfiles(
+  q: Queries,
+): Promise<PilotAdminProfile[]> {
+  const rows = await q.all<PilotAdminProfileRow>(
+    `SELECT pr.user_id, u.name, pp.access_code_id, pc.label AS access_code_label,
+            pp.consent_status, pp.consent_at, pp.first_accepted_at,
+            pr.housing_status, pr.move_in_days, pr.budget_min, pr.budget_max, pr.area,
+            pr.habits, pr.tolerances, pr.gender, pr.preferred_gender,
+            pr.smoking, pr.no_smoking, pr.pets, pr.no_pets,
+            pr.must_have_note, pr.school, pr.bio, pr.profile_complete,
+            pr.completed_at, pr.created, pr.updated
+     FROM pilot_profiles pr
+     JOIN pilot_participants pp ON pp.user_id=pr.user_id
+     JOIN users u ON u.id=pr.user_id
+     JOIN pilot_access_codes pc ON pc.id=pp.access_code_id
+     WHERE pp.consent_status='accepted' AND u.banned=0
+     ORDER BY pr.updated DESC, pr.user_id ASC`,
+  );
+  return rows.map((row) => ({
+    ...mapPilotProfileRow(row),
+    name: row.name,
+    access_code_id: row.access_code_id,
+    access_code_label: row.access_code_label,
+    consent_status: row.consent_status,
+    consent_at: row.consent_at,
+    first_accepted_at: row.first_accepted_at,
+  }));
 }

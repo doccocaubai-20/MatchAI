@@ -45,11 +45,15 @@ import { scrubPII, suggest, traitLabels, type Assistance } from "./ai.js";
 import { extractProfile } from "./profile-extract.js";
 import {
   createPilotAccessCode,
+  getOwnPilotProfile,
   getPilotStatus,
   listConsentedPilotParticipants,
+  listConsentedPilotProfiles,
   openPilotInvite,
   PILOT_DEFAULT_AREA,
   recordPilotConsent,
+  saveOwnPilotProfile,
+  validatePilotProfileInput,
 } from "./pilot.js";
 import { evaluateListingRisk, riskRules, type ListingRiskEvaluation } from "./risk.js";
 import { draftRoomListing } from "./assistant-listings.js";
@@ -5185,6 +5189,42 @@ export function createHttpApp(
     return outcome.status;
   });
 
+  userRoute("get", "/pilot/profile", async (u) => {
+    const result = await getOwnPilotProfile(c, u.id);
+    if (!result.ok) {
+      throw new HttpError(
+        403,
+        "Bạn cần đồng ý hiển thị hồ sơ thử nghiệm trước khi xem hoặc tạo hồ sơ.",
+      );
+    }
+    return {
+      profile: result.profile,
+      profile_complete: result.profile_complete,
+    };
+  });
+
+  userRoute("put", "/pilot/profile", async (u, req) => {
+    const current = await getPilotStatus(c, u.id);
+    need(
+      current.consent_status === "accepted",
+      "Bạn cần đồng ý hiển thị hồ sơ thử nghiệm trước khi xem hoặc tạo hồ sơ.",
+      403,
+    );
+    const parsed = validatePilotProfileInput(body(req));
+    need(parsed.ok, parsed.ok ? "" : parsed.detail, 422);
+    const saved = await saveOwnPilotProfile(c, u.id, parsed.data);
+    if (!saved.ok) {
+      throw new HttpError(
+        403,
+        "Bạn cần đồng ý hiển thị hồ sơ thử nghiệm trước khi xem hoặc tạo hồ sơ.",
+      );
+    }
+    return {
+      profile: saved.profile,
+      profile_complete: saved.profile_complete,
+    };
+  });
+
   userRoute(
     "post",
     "/admin/pilot/codes",
@@ -5235,6 +5275,16 @@ export function createHttpApp(
     async () => {
       const participants = await listConsentedPilotParticipants(c);
       return { participants, total: participants.length };
+    },
+    true,
+  );
+
+  userRoute(
+    "get",
+    "/admin/pilot/profiles",
+    async () => {
+      const profiles = await listConsentedPilotProfiles(c);
+      return { profiles, total: profiles.length };
     },
     true,
   );

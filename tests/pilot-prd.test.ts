@@ -667,18 +667,460 @@ test("Pilot additive schema works idempotently with initializeCloudSchema on in-
     await initializeCloudSchema(client);
     const tables = await client.execute(
       `SELECT name FROM sqlite_master
-       WHERE type='table' AND name IN ('pilot_access_codes','pilot_participants','pilot_events')
+       WHERE type='table' AND name IN ('pilot_access_codes','pilot_participants','pilot_profiles','pilot_events')
        ORDER BY name ASC`,
     );
     assert.deepEqual(
       tables.rows.map((r) => r.name),
-      ["pilot_access_codes", "pilot_events", "pilot_participants"],
+      ["pilot_access_codes", "pilot_events", "pilot_participants", "pilot_profiles"],
     );
     const cols = await client.execute("PRAGMA table_info(pilot_participants)");
     const colNames = cols.rows.map((r) => String(r.name));
     assert(colNames.includes("first_accepted_at"));
     assert(colNames.includes("withdrawn_at"));
+    const profileCols = await client.execute("PRAGMA table_info(pilot_profiles)");
+    const profileColNames = profileCols.rows.map((r) => String(r.name));
+    for (const required of [
+      "housing_status",
+      "move_in_days",
+      "budget_min",
+      "budget_max",
+      "area",
+      "habits",
+      "tolerances",
+      "smoking",
+      "no_smoking",
+      "pets",
+      "no_pets",
+      "completed_at",
+    ]) {
+      assert(profileColNames.includes(required), `Missing pilot_profiles column: ${required}`);
+    }
   } finally {
     client.close();
   }
+});
+
+function samplePilotProfile(overrides: Record<string, unknown> = {}) {
+  return {
+    housing_status: "need_room",
+    move_in_days: 15,
+    budget_min: 1800,
+    budget_max: 2500,
+    area: "Hà Đông",
+    habits: DEFAULT_H,
+    tolerances: DEFAULT_T,
+    gender: "Nam",
+    preferred_gender: "Không quan trọng",
+    smoking: false,
+    no_smoking: true,
+    pets: false,
+    no_pets: false,
+    must_have_note: "Cần chỗ để xe máy và giờ giấc yên tĩnh sau 23h",
+    school: "PTIT Hà Đông",
+    bio: "Sinh viên năm 3 muốn tìm bạn ở ghép gọn gàng",
+    ...overrides,
+  };
+}
+
+test("Pilot profile access control: requires accepted consent, self-only access, admin-only listing", async (t) => {
+  const { database, session } = await setup(t);
+  const guest = session();
+  const admin = session();
+  const userA = session();
+  const userB = session();
+  const userDeclined = session();
+
+  const adminMe = await register(admin, "Admin Profile Auth", "admin-prof-auth");
+  database.run("UPDATE users SET is_admin=1 WHERE id=?", adminMe.user.id);
+  const aMe = await register(userA, "Ban A Pilot", "prof-a");
+  const bMe = await register(userB, "Ban B Pilot", "prof-b");
+  await register(userDeclined, "Ban Tu Choi", "prof-declined");
+
+  const { code } = await admin<{ code: string }>("POST", "/admin/pilot/codes", {
+    label: "Dot 2b Auth",
+  });
+
+  // Guest blocked on user and admin profile endpoints.
+  await guest("GET", "/pilot/profile", undefined, 401);
+  await guest("PUT", "/pilot/profile", samplePilotProfile(), 401);
+  await guest("GET", "/admin/pilot/profiles", undefined, 401);
+
+  // Non-admin blocked on admin profile listing.
+  await userA("GET", "/admin/pilot/profiles", undefined, 403);
+
+  // Pending (not consented) user cannot read or write Pilot profile (even with invalid body -> 403 first).
+  await userA("GET", "/pilot/profile", undefined, 403);
+  await userA("PUT", "/pilot/profile", samplePilotProfile(), 403);
+  await userA("PUT", "/pilot/profile", { bad: true }, 403);
+
+  // Declined user cannot read or write Pilot profile.
+  await userDeclined("POST", "/pilot/consent", { invite_code: code, consent: false });
+  await userDeclined("GET", "/pilot/profile", undefined, 403);
+  await userDeclined("PUT", "/pilot/profile", samplePilotProfile(), 403);
+
+  // Accepted users start with an empty profile and can only access/modify their own record.
+  await userA("POST", "/pilot/consent", { invite_code: code, consent: true });
+  await userB("POST", "/pilot/consent", { invite_code: code, consent: true });
+
+  const emptyA = await userA<{ profile: unknown; profile_complete: boolean }>("GET", "/pilot/profile");
+  assert.deepEqual(emptyA, { profile: null, profile_complete: false });
+
+  // User A attempting to pass userB's user_id only saves user A's own profile.
+  const savedA = await userA<{
+    profile: { user_id: string; bio: string };
+    profile_complete: boolean;
+  }>("PUT", "/pilot/profile", samplePilotProfile({ user_id: bMe.user.id, bio: "Ho so rieng cua A" }));
+  assert.equal(savedA.profile_complete, true);
+  assert.equal(savedA.profile.user_id, aMe.user.id);
+  assert.equal(savedA.profile.bio, "Ho so rieng cua A");
+
+  // User B still has an empty profile and cannot read A's profile via query parameter.
+  const readB = await userB<{ profile: unknown; profile_complete: boolean }>(
+    "GET",
+    `/pilot/profile?user_id=${aMe.user.id}`,
+  );
+  assert.deepEqual(readB, { profile: null, profile_complete: false });
+});
+
+test("Pilot profile validation: defaults area to Ha Dong, enforces allowed areas and field constraints", async (t) => {
+  const { database, session } = await setup(t);
+  const admin = session();
+  const student = session();
+
+  const adminMe = await register(admin, "Admin Valid", "admin-prof-valid");
+  database.run("UPDATE users SET is_admin=1 WHERE id=?", adminMe.user.id);
+  await register(student, "Sinh Vien Kiem Tra", "prof-valid");
+
+  const { code } = await admin<{ code: string }>("POST", "/admin/pilot/codes", {
+    label: "Dot 2b Validation",
+  });
+  await student("POST", "/pilot/consent", { invite_code: code, consent: true });
+
+  // Omitting area defaults to Hà Đông.
+  const noAreaPayload = samplePilotProfile();
+  delete (noAreaPayload as Record<string, unknown>).area;
+  const savedDefault = await student<{ profile: { area: string } }>(
+    "PUT",
+    "/pilot/profile",
+    noAreaPayload,
+  );
+  assert.equal(savedDefault.profile.area, "Hà Đông");
+
+  // Thanh Xuân and Cầu Giấy are accepted.
+  for (const allowedArea of ["Thanh Xuân", "Cầu Giấy"]) {
+    const saved = await student<{ profile: { area: string } }>(
+      "PUT",
+      "/pilot/profile",
+      samplePilotProfile({ area: allowedArea }),
+    );
+    assert.equal(saved.profile.area, allowedArea);
+  }
+
+  // Invalid inputs must be rejected with 422.
+  const invalidPayloads: [string, Record<string, unknown>][] = [
+    ["unsupported area", samplePilotProfile({ area: "Ba Đình" })],
+    ["empty area", samplePilotProfile({ area: "   " })],
+    ["invalid housing_status", samplePilotProfile({ housing_status: "hotel" })],
+    ["negative move_in_days", samplePilotProfile({ move_in_days: -1 })],
+    ["float move_in_days", samplePilotProfile({ move_in_days: 10.5 })],
+    ["string move_in_days", samplePilotProfile({ move_in_days: "15" })],
+    ["budget_min below 300", samplePilotProfile({ budget_min: 200 })],
+    ["budget_min > budget_max", samplePilotProfile({ budget_min: 3000, budget_max: 2000 })],
+    ["budget_max > 30000", samplePilotProfile({ budget_max: 35000 })],
+    ["missing habit key", samplePilotProfile({ habits: { sleep: 2, clean: 3, guests: 2 } })],
+    ["habit out of range", samplePilotProfile({ habits: { ...DEFAULT_H, sleep: 6 } })],
+    ["inverted tolerance", samplePilotProfile({ tolerances: { ...DEFAULT_T, sleep: [4, 2] } })],
+    ["non-boolean smoking", samplePilotProfile({ smoking: 1 })],
+    ["contradictory smoking", samplePilotProfile({ smoking: true, no_smoking: true })],
+    ["contradictory pets", samplePilotProfile({ pets: true, no_pets: true })],
+    ["invalid gender", samplePilotProfile({ gender: "Alien" })],
+    ["invalid preferred_gender", samplePilotProfile({ preferred_gender: "Chỉ nam" })],
+    ["must_have_note too long", samplePilotProfile({ must_have_note: "a".repeat(301) })],
+    ["school too long", samplePilotProfile({ school: "b".repeat(121) })],
+    ["bio too long", samplePilotProfile({ bio: "c".repeat(501) })],
+  ];
+
+  for (const [label, payload] of invalidPayloads) {
+    await student("PUT", "/pilot/profile", payload, 422);
+    assert(label.length > 0);
+  }
+});
+
+test("Pilot profile lifecycle: once-only profile_completed, admin no-email & ban filter, atomic delete on withdraw", async (t) => {
+  const { database, session } = await setup(t);
+  const admin = session();
+  const student = session();
+  const bannedStudent = session();
+
+  const adminMe = await register(admin, "Admin Lifecycle", "admin-prof-life");
+  database.run("UPDATE users SET is_admin=1 WHERE id=?", adminMe.user.id);
+  const studentMe = await register(student, "Minh Thu Nghiem", "student-life");
+  const bannedMe = await register(bannedStudent, "Ban Bi Khoa", "student-banned-prof");
+  const legacyEventsBefore = database.count("SELECT COUNT(*) FROM events");
+
+  const { code } = await admin<{ code: string }>("POST", "/admin/pilot/codes", {
+    label: "Dot 2b Lifecycle",
+  });
+  await student("POST", "/pilot/consent", { invite_code: code, consent: true });
+  await bannedStudent("POST", "/pilot/consent", { invite_code: code, consent: true });
+
+  const privateNote = "Ghi-chu-bi-mat-khong-luu-event-777";
+  const privateBio = "Gioi-thieu-rieng-khong-luu-event-888";
+  const privateSchool = "Hoc-vien-bi-mat-999";
+
+  // First save creates profile and emits profile_completed once with zero profile content in metadata.
+  const firstSave = await student<{
+    profile: { completed_at: number; created: number; updated: number; area: string };
+    profile_complete: boolean;
+  }>(
+    "PUT",
+    "/pilot/profile",
+    samplePilotProfile({
+      must_have_note: privateNote,
+      bio: privateBio,
+      school: privateSchool,
+    }),
+  );
+  assert.equal(firstSave.profile_complete, true);
+
+  await bannedStudent("PUT", "/pilot/profile", samplePilotProfile({ area: "Thanh Xuân" }));
+
+  // Repeated reads and updates must NOT emit duplicate profile_completed events.
+  await student("GET", "/pilot/profile");
+  await student("GET", "/pilot/profile");
+  const secondSave = await student<{
+    profile: { completed_at: number; created: number; updated: number; budget_max: number };
+  }>(
+    "PUT",
+    "/pilot/profile",
+    samplePilotProfile({
+      budget_max: 2900,
+      must_have_note: privateNote,
+      bio: privateBio,
+      school: privateSchool,
+    }),
+  );
+  assert.equal(secondSave.profile.budget_max, 2900);
+  assert.equal(secondSave.profile.completed_at, firstSave.profile.completed_at);
+  assert.equal(secondSave.profile.created, firstSave.profile.created);
+
+  const completedEvents = database.all<{ event_name: string; metadata: string }>(
+    "SELECT event_name, metadata FROM pilot_events WHERE user_id=? AND event_name='profile_completed'",
+    studentMe.user.id,
+  );
+  assert.equal(completedEvents.length, 1);
+  assert.equal(completedEvents[0].metadata, "{}");
+
+  // Ban the second user -> blocked from profile endpoints and excluded from admin lists.
+  database.run("UPDATE users SET banned=1 WHERE id=?", bannedMe.user.id);
+  await bannedStudent("GET", "/pilot/profile", undefined, 403);
+  await bannedStudent("PUT", "/pilot/profile", samplePilotProfile(), 403);
+
+  // Admin sees only accepted, non-banned profiles and NEVER receives emails.
+  let adminProfiles = await admin<{ profiles: Record<string, unknown>[]; total: number }>(
+    "GET",
+    "/admin/pilot/profiles",
+  );
+  assert.equal(adminProfiles.total, 1);
+  assert.equal(adminProfiles.profiles[0].user_id, studentMe.user.id);
+  assert.equal(adminProfiles.profiles[0].budget_max, 2900);
+  assert.equal(adminProfiles.profiles[0].consent_status, "accepted");
+  assert(!("email" in adminProfiles.profiles[0]));
+  assert(!JSON.stringify(adminProfiles).includes("@pilot.test"));
+
+  const adminParticipants = await admin<{
+    participants: { user_id: string; profile_complete: boolean }[];
+    total: number;
+  }>("GET", "/admin/pilot/participants");
+  assert.equal(adminParticipants.total, 1);
+  assert.equal(adminParticipants.participants[0].user_id, studentMe.user.id);
+  assert.equal(adminParticipants.participants[0].profile_complete, true);
+
+  // Withdraw consent -> deletes pilot_profiles row immediately in same transaction and excludes from admin.
+  const withdrawn = await student<{
+    consent_status: string;
+    first_accepted_at: number | null;
+    withdrawn_at: number | null;
+  }>("POST", "/pilot/consent", { consent: false });
+  assert.equal(withdrawn.consent_status, "withdrawn");
+  assert(withdrawn.first_accepted_at !== null);
+  assert(withdrawn.withdrawn_at !== null);
+
+  assert.equal(
+    database.count("SELECT COUNT(*) FROM pilot_profiles WHERE user_id=?", studentMe.user.id),
+    0,
+  );
+  await student("GET", "/pilot/profile", undefined, 403);
+  await student("PUT", "/pilot/profile", samplePilotProfile(), 403);
+
+  adminProfiles = await admin<{ profiles: Record<string, unknown>[]; total: number }>(
+    "GET",
+    "/admin/pilot/profiles",
+  );
+  assert.equal(adminProfiles.total, 0);
+  const adminParticipantsAfter = await admin<{ total: number }>("GET", "/admin/pilot/participants");
+  assert.equal(adminParticipantsAfter.total, 0);
+
+  // Verify ALL pilot_events (profile_completed & consent_withdrawn) contain zero profile content.
+  const allUserEvents = database.all<{ event_name: string; metadata: string }>(
+    "SELECT event_name, metadata FROM pilot_events WHERE user_id=?",
+    studentMe.user.id,
+  );
+  const allEventsJson = JSON.stringify(allUserEvents);
+  for (const leak of [privateNote, privateBio, privateSchool, "need_room", "2900", "Hà Đông"]) {
+    assert(!allEventsJson.includes(leak), `Profile content leaked into pilot_events: ${leak}`);
+  }
+  assert(allUserEvents.some((e) => e.event_name === "consent_withdrawn"));
+
+  // Re-accept with an active code -> profile starts completely empty (deleted data is not restored).
+  await student("POST", "/pilot/consent", { invite_code: code, consent: true });
+  const afterReaccept = await student<{ profile: unknown; profile_complete: boolean }>(
+    "GET",
+    "/pilot/profile",
+  );
+  assert.deepEqual(afterReaccept, { profile: null, profile_complete: false });
+
+  // Completing a fresh profile after re-accept does not duplicate profile_completed count for the user.
+  await student("PUT", "/pilot/profile", samplePilotProfile({ area: "Cầu Giấy" }));
+  assert.equal(
+    database.count(
+      "SELECT COUNT(*) FROM pilot_events WHERE user_id=? AND event_name='profile_completed'",
+      studentMe.user.id,
+    ),
+    1,
+  );
+
+  // Legacy events table remained untouched.
+  assert.equal(database.count("SELECT COUNT(*) FROM events"), legacyEventsBefore);
+});
+
+test("Pilot profile isolation: invisible to /discover and assistant; pre-existing public profile unchanged", async (t) => {
+  const { database, session } = await setup(t);
+  const admin = session();
+  const viewer = session();
+  const pilotOnly = session();
+  const existingPublic = session();
+
+  const adminMe = await register(admin, "Admin Iso 2b", "admin-iso-2b");
+  database.run("UPDATE users SET is_admin=1 WHERE id=?", adminMe.user.id);
+  await register(viewer, "Nguoi Xem 2b", "viewer-2b");
+  await savePublicProfile(viewer, "Nguoi Xem 2b");
+
+  const pilotOnlyMe = await register(pilotOnly, "Chi Dung Pilot 2b", "pilot-only-2b");
+  const pilotOnlyLegacyBefore = database.get<Record<string, unknown>>(
+    "SELECT * FROM profiles WHERE user_id=?",
+    pilotOnlyMe.user.id,
+  );
+
+  const existingMe = await register(existingPublic, "Ho So Cong Khai 2b", "existing-pub-2b");
+  await savePublicProfile(existingPublic, "Ho So Cong Khai 2b", {
+    area: "Hà Đông",
+    budget_min: 1700,
+    budget_max: 2400,
+    bio: "Bio cong khai goc 2b",
+  });
+  const existingLegacyBefore = database.get<Record<string, unknown>>(
+    "SELECT * FROM profiles WHERE user_id=?",
+    existingMe.user.id,
+  );
+  const discoverBefore = await viewer<{ profiles: Record<string, unknown>[] }>(
+    "GET",
+    "/discover?area=H%C3%A0%20%C4%90%C3%B4ng",
+  );
+  const existingCardBefore = discoverBefore.profiles.find((p) => p.id === existingMe.user.id);
+  assert(existingCardBefore);
+
+  const { code } = await admin<{ code: string }>("POST", "/admin/pilot/codes", {
+    label: "Co Lap Ho So 2b",
+  });
+
+  // Both users accept and save full Pilot profiles with distinct markers.
+  await pilotOnly("POST", "/pilot/consent", { invite_code: code, consent: true });
+  await pilotOnly(
+    "PUT",
+    "/pilot/profile",
+    samplePilotProfile({
+      area: "Hà Đông",
+      bio: "Bio-pilot-only-marker-111",
+      must_have_note: "Note-pilot-only-222",
+    }),
+  );
+
+  await existingPublic("POST", "/pilot/consent", { invite_code: code, consent: true });
+  await existingPublic(
+    "PUT",
+    "/pilot/profile",
+    samplePilotProfile({
+      area: "Thanh Xuân",
+      budget_min: 3100,
+      budget_max: 4200,
+      bio: "Bio-pilot-existing-marker-333",
+      must_have_note: "Note-pilot-existing-444",
+    }),
+  );
+
+  // Legacy profiles rows for BOTH users must be 100% unchanged.
+  assert.deepEqual(
+    database.get<Record<string, unknown>>("SELECT * FROM profiles WHERE user_id=?", pilotOnlyMe.user.id),
+    pilotOnlyLegacyBefore,
+  );
+  assert.deepEqual(
+    database.get<Record<string, unknown>>("SELECT * FROM profiles WHERE user_id=?", existingMe.user.id),
+    existingLegacyBefore,
+  );
+
+  // /api/discover must not expose pilotOnly user and must keep existingPublic unchanged with zero Pilot data.
+  const discoverAfter = await viewer<{ profiles: Record<string, unknown>[] }>(
+    "GET",
+    "/discover?show_ineligible=true",
+  );
+  assert(!discoverAfter.profiles.some((p) => p.id === pilotOnlyMe.user.id));
+  const existingCardAfter = discoverAfter.profiles.find((p) => p.id === existingMe.user.id);
+  assert.deepEqual(existingCardAfter, existingCardBefore);
+
+  const discoverJson = JSON.stringify(discoverAfter);
+  for (const forbidden of [
+    pilotOnlyMe.user.id,
+    "Chi Dung Pilot 2b",
+    "Bio-pilot-only-marker-111",
+    "Note-pilot-only-222",
+    "Bio-pilot-existing-marker-333",
+    "Note-pilot-existing-444",
+    "housing_status",
+    "must_have_note",
+    "move_in_days",
+  ]) {
+    assert(!discoverJson.includes(forbidden), `Pilot profile leaked into /discover: ${forbidden}`);
+  }
+
+  // /api/assistant/chat must not expose pilotOnly user or any Pilot profile content.
+  const assistant = await viewer<Record<string, unknown>>("POST", "/assistant/chat", {
+    message: "Tìm bạn ở ghép Hà Đông dưới 3 triệu",
+  });
+  const assistantJson = JSON.stringify(assistant);
+  assert(assistantJson.includes(existingMe.user.id));
+  for (const forbidden of [
+    pilotOnlyMe.user.id,
+    "Chi Dung Pilot 2b",
+    "Bio-pilot-only-marker-111",
+    "Note-pilot-only-222",
+    "Bio-pilot-existing-marker-333",
+    "Note-pilot-existing-444",
+    "housing_status",
+    "must_have_note",
+  ]) {
+    assert(!assistantJson.includes(forbidden), `Pilot profile leaked into assistant: ${forbidden}`);
+  }
+
+  // Withdrawing Pilot consent for existingPublic deletes ONLY pilot_profiles, leaving legacy profiles intact.
+  await existingPublic("POST", "/pilot/consent", { consent: false });
+  assert.equal(
+    database.count("SELECT COUNT(*) FROM pilot_profiles WHERE user_id=?", existingMe.user.id),
+    0,
+  );
+  assert.deepEqual(
+    database.get<Record<string, unknown>>("SELECT * FROM profiles WHERE user_id=?", existingMe.user.id),
+    existingLegacyBefore,
+  );
 });
