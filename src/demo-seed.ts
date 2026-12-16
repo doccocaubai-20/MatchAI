@@ -1372,7 +1372,7 @@ export async function seedDemo(
       },
       {
         userIndex: 10,
-        title: "Tặng giá phơi inox chữ A & 15 móc áo",
+        title: "Tặng giá phơi inox chữ A và 15 móc áo",
         category: "decor",
         condition: "free",
         price: 0,

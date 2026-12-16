@@ -18,7 +18,7 @@ export const KNOWLEDGE_BASE: KnowledgeEntry[] = [
   {
     id: "invites",
     title: "Thời hạn và cơ chế hoàn lượt của lời mời kết nối",
-    category: "Lời mời & Kết nối",
+    category: "Lời mời và kết nối",
     content:
       "Lời mời kết nối trên RoommateMatch có thời hạn 48 giờ. " +
       "Nếu sau 48 giờ người nhận không phản hồi, lời mời sẽ tự động hết hạn (trạng thái expired) và hệ thống tự động hoàn lại lượt kết nối cho người gửi. " +
@@ -44,7 +44,7 @@ export const KNOWLEDGE_BASE: KnowledgeEntry[] = [
   {
     id: "matching",
     title: "Quy tắc ghép đôi và cách tính điểm tương thích hai chiều",
-    category: "Khám phá & Ghép đôi",
+    category: "Khám phá và ghép đôi",
     content:
       "RoommateMatch ghép đôi dựa trên nguyên tắc tương thích hai chiều (bạn chấp nhận họ và họ chấp nhận bạn) gồm 2 phần: " +
       "1. Điều kiện bắt buộc (điều kiện cứng - nếu không đạt sẽ ghi rõ lý do chưa phù hợp): cùng khu vực tìm kiếm, ngân sách giao nhau, ngày chuyển vào lệch không quá 45 ngày, không xung đột hút thuốc/thú cưng, phù hợp giới tính mong muốn, và mức chấp nhận thói quen của cả hai bên đều từ 65% trở lên. " +
@@ -73,7 +73,7 @@ export const KNOWLEDGE_BASE: KnowledgeEntry[] = [
   {
     id: "limits",
     title: "Hạn mức lượt kết nối và quyền lợi các gói dịch vụ",
-    category: "Gói dịch vụ & Hạn mức",
+    category: "Gói dịch vụ và hạn mức",
     content:
       "RoommateMatch cung cấp 4 gói dịch vụ: " +
       `- Gói Basic (${formatVnd(PLAN_BY_ID.basic.price)}): Tạo 01 hồ sơ, 01 nhu cầu, xem giải thích matching, tối đa ${PLAN_BY_ID.basic.invites} lời mời chủ động/${PLAN_BY_ID.basic.invite_window_days} ngày, dùng checklist cơ bản (${PLAN_BY_ID.basic.validity_label}). ` +
@@ -106,7 +106,7 @@ export const KNOWLEDGE_BASE: KnowledgeEntry[] = [
     title: "Tin ở ghép và cảnh báo an toàn phòng trọ",
     category: "Tin ở ghép",
     content:
-      "Mục Tìm trọ & Tin ở ghép chuẩn hóa thông tin phòng trọ: " +
+      "Mục Tìm trọ và tin ở ghép chuẩn hóa thông tin phòng trọ: " +
       "- Phân loại rõ: Tìm bạn ở ghép (đã có phòng / tìm người cùng thuê), Cho thuê nguyên phòng và Sang nhượng phòng trọ. " +
       "- Thông tin chuẩn hóa gồm: khu vực, tiền phòng, tiền cọc, giá điện/nước, phí dịch vụ ước tính, diện tích, tiện nghi và nội quy. Hệ thống tự ước tính tổng chi phí dự kiến/tháng và gợi ý các mục còn thiếu cần hỏi chủ nhà. " +
       "- Khách chưa đăng nhập có thể xem danh sách tin công khai, lọc theo khu vực/giá/loại hình và chia sẻ liên kết trực tiếp. " +
@@ -180,7 +180,7 @@ export const KNOWLEDGE_BASE: KnowledgeEntry[] = [
   {
     id: "profile_verification",
     title: "Hồ sơ cá nhân, xác minh giấy tờ và thời hạn hiển thị",
-    category: "Hồ sơ & An toàn",
+    category: "Hồ sơ và an toàn",
     content:
       "Hồ sơ RoommateMatch bảo vệ tính riêng tư và độ an toàn: " +
       "- Thông tin gồm: ngân sách, khu vực, ngày chuyển, thói quen sinh hoạt (giờ ngủ, sạch sẽ, đón khách, thú cưng) và trọng số ưu tiên. " +
@@ -202,7 +202,7 @@ export const KNOWLEDGE_BASE: KnowledgeEntry[] = [
   },
   {
     id: "pass_items",
-    title: "Chợ Pass đồ sinh viên & chuyển trọ",
+    title: "Chợ Pass đồ sinh viên và chuyển trọ",
     category: "Chợ Pass đồ",
     content:
       "Chợ Pass đồ giúp sinh viên và người ở ghép nhượng lại hoặc tặng đồ dùng phòng trọ gần khu vực (bàn học, ghế, tủ lạnh mini, quạt, bếp từ, đệm, giá phơi...). " +

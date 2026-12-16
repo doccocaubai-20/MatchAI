@@ -469,7 +469,7 @@ export async function pairDemoAccount(
         householdId,
         partnerId,
         partnerId,
-        "Tiền điện & internet tháng này",
+        "Tiền điện và internet tháng này",
         640000,
         timestamp - 20000,
       );

@@ -1,22 +1,22 @@
 export const scenarioGroups = [
   {
     id: "rhythm",
-    title: "Nhịp ngủ, Tiếng ồn & Điều hòa",
+    title: "Nhịp ngủ, Tiếng ồn và Điều hòa",
     subtitle: "Giờ giấc thức khuya, mức ồn chấp nhận được, nhiệt độ điều hòa và chia tiền điện.",
   },
   {
     id: "space",
-    title: "Bếp, Nấu ăn, Nhà vệ sinh & Không gian chung",
+    title: "Bếp, Nấu ăn, Nhà vệ sinh và Không gian chung",
     subtitle: "Tần suất nấu ăn, xử lý rác bếp, mùi đồ ăn, vệ sinh WC và chia đồ dùng.",
   },
   {
     id: "boundaries",
-    title: "Khách, Thú cưng, Dị ứng & Riêng tư",
+    title: "Khách, Thú cưng, Dị ứng và Riêng tư",
     subtitle: "Báo trước khi có khách, giới hạn sức khỏe/dị ứng, thú cưng và mức tương tác.",
   },
   {
     id: "money_conflict",
-    title: "Tiền nong & Giao tiếp khi bất đồng",
+    title: "Tiền nong và Giao tiếp khi bất đồng",
     subtitle: "Chia hóa đơn sòng phẳng, cách góp ý khi mắc lỗi và xử lý mâu thuẫn.",
   },
 ] as const;
@@ -104,7 +104,7 @@ export const scenarios = [
     id: "noise_light",
     group: "rhythm",
     code: "A",
-    topic: "Ánh sáng & Tiếng ồn lúc nghỉ",
+    topic: "Ánh sáng và tiếng ồn lúc nghỉ",
     prompt: "Khi một người đã lên giường ngủ nhưng người kia còn chạy deadline, gõ phím hoặc cần gọi điện...",
     options: [
       "Tắt đèn chính, dùng đèn bàn nhỏ và luôn đeo tai nghe",
@@ -193,7 +193,7 @@ export const scenarios = [
     id: "kitchen_waste",
     group: "space",
     code: "B",
-    topic: "Xử lý thức ăn thừa & rác bếp",
+    topic: "Xử lý thức ăn thừa và rác bếp",
     prompt: "Khi sử dụng khu vực bếp chung, bạn thường xử lý thức ăn thừa và rác thực phẩm như thế nào?",
     options: [
       "Dọn và bỏ rác ngay sau khi nấu",
@@ -413,7 +413,7 @@ export const scenarios = [
     id: "allergy_health",
     group: "boundaries",
     code: "D",
-    topic: "Dị ứng & Giới hạn sức khỏe",
+    topic: "Dị ứng và giới hạn sức khỏe",
     prompt: "Bạn có gặp tình trạng dị ứng hoặc giới hạn sức khỏe nào cần lưu ý khi sống chung với người khác hoặc thú cưng không?",
     options: [
       "Không có",
@@ -546,7 +546,7 @@ export const scenarios = [
     id: "money_style",
     group: "money_conflict",
     code: "K",
-    topic: "Phong cách chia & nhắc tiền",
+    topic: "Phong cách chia và nhắc tiền",
     prompt: "Với các khoản lặt vặt (nước uống, túi rác, dầu ăn) hoặc khi một người lỡ quên chuyển tiền điện...",
     options: [
       "Ghi rõ từng khoản vào Góc sống chung và chốt gọn vào ngày hẹn mỗi tháng",
@@ -629,7 +629,7 @@ export function buildAdaptiveFlow(
     {
       id: "basics",
       groupCode: "0",
-      sectionTitle: "Thông tin cơ bản & Ngân sách",
+      sectionTitle: "Thông tin cơ bản và ngân sách",
       kind: "basics",
     },
 
@@ -662,7 +662,7 @@ export function buildAdaptiveFlow(
   cards.push({
     id: "sc-noise_light",
     groupCode: "A",
-    sectionTitle: "Nhóm A · Ánh sáng & Tiếng ồn lúc ngủ",
+    sectionTitle: "Nhóm A · Ánh sáng và tiếng ồn lúc ngủ",
     kind: "scenario",
     scenarioId: "noise_light",
     contextNote:
@@ -706,7 +706,7 @@ export function buildAdaptiveFlow(
   cards.push({
     id: "habit-clean",
     groupCode: "B",
-    sectionTitle: "Nhóm B · Nhịp dọn dẹp bếp & đồ dùng",
+    sectionTitle: "Nhóm B · Nhịp dọn dẹp bếp và đồ dùng",
     kind: "habit_tolerance",
     habitKey: "clean",
     contextNote:
@@ -838,7 +838,7 @@ export function buildAdaptiveFlow(
   cards.push({
     id: "sc-allergy_health",
     groupCode: "D",
-    sectionTitle: "Nhóm D · Dị ứng & Giới hạn sức khỏe",
+    sectionTitle: "Nhóm D · Dị ứng và giới hạn sức khỏe",
     kind: "scenario",
     scenarioId: "allergy_health",
   });
@@ -913,7 +913,7 @@ export function buildAdaptiveFlow(
   cards.push({
     id: "sc-money_style",
     groupCode: "K",
-    sectionTitle: "Nhóm K · Phong cách chia & nhắc tiền",
+    sectionTitle: "Nhóm K · Phong cách chia và nhắc tiền",
     kind: "scenario",
     scenarioId: "money_style",
   });
@@ -938,7 +938,7 @@ export function buildAdaptiveFlow(
   cards.push({
     id: "review",
     groupCode: "✓",
-    sectionTitle: "Chân dung sống chung & Lưu hồ sơ",
+    sectionTitle: "Chân dung sống chung và lưu hồ sơ",
     kind: "review",
   });
 
@@ -1040,12 +1040,12 @@ export function checkProfileConsistency(input: {
   if (lifestyle?.overnight === 1 && lifestyle?.partner_visit === 3) {
     warnings.push({
       field: "lifestyle.partner_visit",
-      message: "Bạn chọn “Không có khách qua đêm” nhưng lại chọn “Thoải mái ghé chơi cuối tuần” ở mục bạn thân & người yêu — xem lại cho đồng nhất nhé.",
+      message: "Bạn chọn “Không có khách qua đêm” nhưng lại chọn “Thoải mái ghé chơi cuối tuần” ở mục bạn thân và người yêu — xem lại cho đồng nhất nhé.",
     });
   } else if (guests === 1 && lifestyle?.partner_visit === 3) {
     warnings.push({
       field: "lifestyle.partner_visit",
-      message: "Mục Khách tới phòng đang chọn “Hầu như không mời”, nhưng mục bạn thân & người yêu lại khá thoải mái — cân nhắc chốt rõ ranh giới để tránh lệch kỳ vọng.",
+      message: "Mục Khách tới phòng đang chọn “Hầu như không mời”, nhưng mục bạn thân và người yêu lại khá thoải mái — cân nhắc chốt rõ ranh giới để tránh lệch kỳ vọng.",
     });
   }
 

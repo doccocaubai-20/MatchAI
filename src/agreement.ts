@@ -51,7 +51,7 @@ export interface AgreementState {
 
 export const PRESET_CLAUSES: AgreementClause[] = [
   {
-    topic: "Chi phí & Điện nước",
+    topic: "Chi phí và điện nước",
     clause: "Chia đều tiền phòng, điện nước và internet hàng tháng",
     detail:
       "Tiền phòng, điện, nước và internet chia đều 50/50. Nếu dùng điều hòa nhiều vào mùa hè, người dùng ban ngày hỗ trợ thêm 15% tổng hóa đơn điện.",
@@ -65,28 +65,28 @@ export const PRESET_CLAUSES: AgreementClause[] = [
     source: "preset",
   },
   {
-    topic: "Lịch dọn dẹp & Vệ sinh",
+    topic: "Lịch dọn dẹp và vệ sinh",
     clause: "Phân công dọn vệ sinh phòng và khu vực chung định kỳ",
     detail:
       "Đổ rác mỗi tối trước 20:00. Luân phiên cọ rửa nhà vệ sinh và quét lau sàn nhà vào sáng Chủ nhật hàng tuần, thời lượng khoảng 30-45 phút.",
     source: "preset",
   },
   {
-    topic: "Giờ yên tĩnh & Nghỉ ngơi",
+    topic: "Giờ yên tĩnh và nghỉ ngơi",
     clause: "Giữ không gian yên tĩnh từ 23:00 đến 06:30 sáng hôm sau",
     detail:
       "Khung giờ 23:00 - 06:30: đeo tai nghe khi nghe nhạc, xem phim hoặc học bài; gọi điện thoại thì ra ngoài hành lang; đi nhẹ nói khẽ.",
     source: "preset",
   },
   {
-    topic: "Khách đến chơi & Qua đêm",
+    topic: "Khách đến chơi và qua đêm",
     clause: "Báo trước khi có bạn bè đến và quy định lưu trú qua đêm",
     detail:
       "Khách đến chơi ban ngày cần báo trước trên nhóm chat ít nhất 2 giờ. Khách ở lại qua đêm tối đa 1 người, không quá 2 đêm/tháng và cần sự đồng thuận của cả hai.",
     source: "preset",
   },
   {
-    topic: "Đồ dùng chung & Nấu ăn",
+    topic: "Đồ dùng chung và nấu ăn",
     clause: "Tôn trọng tài sản riêng và giữ gìn đồ dùng chung sạch sẽ",
     detail:
       "Đồ cá nhân (máy sấy, mỹ phẩm, đồ đắt tiền) cần hỏi trước khi mượn. Nồi cơm, gia vị dùng chung thì chia tiền mua định kỳ; nấu ăn xong dọn rửa ngay trong ngày.",

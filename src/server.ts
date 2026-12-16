@@ -4043,7 +4043,7 @@ export function createHttpApp(
       let houseId = existingHouse?.id;
       if (!houseId) {
         houseId = uid();
-        const title = row.room_name || `Phòng của ${creator.name} & ${u.name}`;
+        const title = row.room_name || `Phòng của ${creator.name} và ${u.name}`;
         await tx.run(
           "INSERT INTO households(id,invite_id,name,created) VALUES(?,?,?,?)",
           houseId,

@@ -150,7 +150,7 @@ const titlemap = {
   home: "Tổng quan",
   setup: "Thiết lập hồ sơ",
   discover: "Khám phá",
-  listings: "Tìm trọ & Ở ghép",
+  listings: "Tìm trọ và ở ghép",
   "listing-detail": "Chi tiết phòng",
   "my-listing": "Tin phòng của tôi",
   "pass-market": "Chợ Pass đồ",
@@ -185,7 +185,7 @@ const traits: {
   },
   {
     k: "clean",
-    name: "Nhịp dọn dẹp bếp & đồ dùng",
+    name: "Nhịp dọn dẹp bếp và đồ dùng",
     question: "Mấy lần nấu ăn gần đây, thực tế bạn thường rửa dọn vào lúc nào?",
     options: ["Để vài hôm khi rảnh hoặc cần dùng lại mới dọn", "Thường gom dọn sau khoảng 2 ngày", "Để qua đêm rồi dọn vào sáng hôm sau", "Dọn gọn vào cuối buổi tối cùng ngày", "Rửa dọn ngay sau khi ăn xong"],
   },
@@ -785,7 +785,7 @@ function authRightContent() {
       <button class="btn btn-primary full" style="margin-top:14px" type="submit">${reg ? "Tạo tài khoản và bắt đầu" : "Đăng nhập"}</button>
       ${S.googleEnabled ? `<div class="auth-divider"><span>hoặc</span></div>${button("auth-google", "Tiếp tục với Google", "btn btn-outline full google-action")}` : ""}
     </form>
-    <div class="form-switch" style="margin-top:18px"><a href="/?tin=all" data-page="listings" style="color:var(--brand);font-weight:650">Tìm trọ &amp; Ở ghép</a> · <a href="/?pass-do=all" data-page="pass-market" style="color:var(--brand);font-weight:650">Chợ Pass đồ</a></div>
+    <div class="form-switch" style="margin-top:18px"><a href="/?tin=all" data-page="listings" style="color:var(--brand);font-weight:650">Tìm trọ và ở ghép</a> · <a href="/?pass-do=all" data-page="pass-market" style="color:var(--brand);font-weight:650">Chợ Pass đồ</a></div>
     <div class="form-switch" style="margin-top:10px">${reg ? "Đã có tài khoản?" : "Chưa có tài khoản?"} <button type="button" data-action="auth-mode" data-value="${reg ? "login" : "register"}" style="color:var(--brand);font-weight:750">${reg ? "Đăng nhập" : "Đăng ký miễn phí"}</button></div>
     <p class="fineprint" style="margin-top:24px;text-align:center">Bạn có thể tạm ẩn hồ sơ ở Hồ sơ của tôi hoặc xóa tài khoản trong Cài đặt.</p>`;
 }
@@ -803,7 +803,7 @@ function auth() {
         <div class="auth-pillars">
           <div class="auth-pillar">${svg(svgPaths.checkCircle, 16)}<span>Tương thích thói quen 2 chiều</span></div>
           <div class="auth-pillar">${svg(svgPaths.shield, 16)}<span>Xác minh giấy tờ tùy chọn</span></div>
-          <div class="auth-pillar">${svg(svgPaths.wallet, 16)}<span>Góc sống chung &amp; chia chi phí 50/50</span></div>
+          <div class="auth-pillar">${svg(svgPaths.wallet, 16)}<span>Góc sống chung và chia chi phí 50/50</span></div>
         </div>
       </div>
       <div class="auth-quote">
@@ -906,7 +906,7 @@ function chrome(content: string) {
   let u = S.me.user,
     p = S.me.profile,
     avatarName = u.name;
-  return `<div class="layout"><div class="sidebar-scrim ${S.mobile ? "open" : ""}" data-action="close-mobile-menu"></div><aside class="sidebar ${S.mobile ? "open" : ""}"><div class="brand" data-page="home"><span class="brand-symbol">${svg(svgPaths.home, 19)}</span><div><div class="brandname">Roommate<span>Match</span></div><div class="brandsub">Ở ghép hợp nếp sống</div></div></div><nav class="nav">${nav("home", "Tổng quan", icons.home)}${nav("discover", "Tìm bạn ở ghép", icons.discover)}${nav("listings", "Tìm trọ & Ở ghép", svg(svgPaths.listings))}${nav("pass-market", "Chợ Pass đồ", svg(svgPaths.passBag))}${nav("contract-scan", "Soi hợp đồng thuê trọ", svg(svgPaths.checkCircle))}${nav("saved", "Hồ sơ đã lưu", icons.saved)}${nav("inbox", "Tin nhắn & Kết nối", icons.inbox, activityBadge("nav-badge"))}${nav("house", "Góc sống chung", icons.house)}${nav("profile", "Hồ sơ của tôi", icons.profile)}${nav("settings", "Cài đặt", icons.settings)}${u.is_admin ? nav("admin", "Quản trị", icons.admin) : ""}</nav></aside><main class="main"><header class="topbar"><div class="topbar-inner"><div class="toolbar-side"><button class="iconbtn top-menu" data-action="menu" aria-label="Mở menu">${svg(svgPaths.menu, 18)}</button><a class="topbar-brand" href="#home" data-page="home"><span class="brand-symbol">${svg(svgPaths.home, 18)}</span><div class="brandname">Roommate<span>Match</span></div></a></div><nav class="topnav" aria-label="Điều hướng chính">${topnavBtn("discover", "Tìm bạn", ["discover", "saved"])}${topnavBtn("listings", "Tìm trọ", ["listings", "listing-detail", "my-listing"])}${topnavBtn("pass-market", "Chợ Pass", ["pass-market", "pass-detail", "my-pass"])}${topnavBtn("inbox", "Tin nhắn", ["inbox", "chat"], activityBadge("nav-badge"))}${topnavBtn("house", "Nhà chung", ["house", "house-detail"])}</nav><div class="toolbar-side"><details class="quick-post-dropdown"><summary class="btn btn-primary btn-sm">+ Đăng tin</summary><div class="quick-post-popover"><button type="button" class="quick-post-item" data-action="manage-listing">${svg(svgPaths.listings, 15)}<span>Đăng tin phòng / ở ghép</span></button><button type="button" class="quick-post-item" data-action="manage-pass">${svg(svgPaths.passBag, 15)}<span>Đăng món đồ Pass</span></button><button type="button" class="quick-post-item" data-page="contract-scan">${svg(svgPaths.checkCircle, 15)}<span>Soi hợp đồng thuê trọ</span></button></div></details><button class="iconbtn activity-button" data-action="go-activity" aria-label="Hoạt động kết nối" title="Hoạt động kết nối">${svg(svgPaths.inbox, 18)}${activityBadge()}</button>${topbarUserMenu(u, avatarName)}</div></div></header><div class="pageview">${S.page === "home" || S.page === "setup" ? "" : publicBanner()}${content}${foot()}</div></main>${mobileNavigation()}</div>${S.dialog ? dialogMarkup() : ""}`;
+  return `<div class="layout"><div class="sidebar-scrim ${S.mobile ? "open" : ""}" data-action="close-mobile-menu"></div><aside class="sidebar ${S.mobile ? "open" : ""}"><div class="brand" data-page="home"><span class="brand-symbol">${svg(svgPaths.home, 19)}</span><div><div class="brandname">Roommate<span>Match</span></div><div class="brandsub">Ở ghép hợp nếp sống</div></div></div><nav class="nav">${nav("home", "Tổng quan", icons.home)}${nav("discover", "Tìm bạn ở ghép", icons.discover)}${nav("listings", "Tìm trọ và ở ghép", svg(svgPaths.listings))}${nav("pass-market", "Chợ Pass đồ", svg(svgPaths.passBag))}${nav("contract-scan", "Soi hợp đồng thuê trọ", svg(svgPaths.checkCircle))}${nav("saved", "Hồ sơ đã lưu", icons.saved)}${nav("inbox", "Tin nhắn và kết nối", icons.inbox, activityBadge("nav-badge"))}${nav("house", "Góc sống chung", icons.house)}${nav("profile", "Hồ sơ của tôi", icons.profile)}${nav("settings", "Cài đặt", icons.settings)}${u.is_admin ? nav("admin", "Quản trị", icons.admin) : ""}</nav></aside><main class="main"><header class="topbar"><div class="topbar-inner"><div class="toolbar-side"><button class="iconbtn top-menu" data-action="menu" aria-label="Mở menu">${svg(svgPaths.menu, 18)}</button><a class="topbar-brand" href="#home" data-page="home"><span class="brand-symbol">${svg(svgPaths.home, 18)}</span><div class="brandname">Roommate<span>Match</span></div></a></div><nav class="topnav" aria-label="Điều hướng chính">${topnavBtn("discover", "Tìm bạn", ["discover", "saved"])}${topnavBtn("listings", "Tìm trọ", ["listings", "listing-detail", "my-listing"])}${topnavBtn("pass-market", "Chợ Pass", ["pass-market", "pass-detail", "my-pass"])}${topnavBtn("inbox", "Tin nhắn", ["inbox", "chat"], activityBadge("nav-badge"))}${topnavBtn("house", "Nhà chung", ["house", "house-detail"])}</nav><div class="toolbar-side"><details class="quick-post-dropdown"><summary class="btn btn-primary btn-sm">+ Đăng tin</summary><div class="quick-post-popover"><button type="button" class="quick-post-item" data-action="manage-listing">${svg(svgPaths.listings, 15)}<span>Đăng tin phòng / ở ghép</span></button><button type="button" class="quick-post-item" data-action="manage-pass">${svg(svgPaths.passBag, 15)}<span>Đăng món đồ Pass</span></button><button type="button" class="quick-post-item" data-page="contract-scan">${svg(svgPaths.checkCircle, 15)}<span>Soi hợp đồng thuê trọ</span></button></div></details><button class="iconbtn activity-button" data-action="go-activity" aria-label="Hoạt động kết nối" title="Hoạt động kết nối">${svg(svgPaths.inbox, 18)}${activityBadge()}</button>${topbarUserMenu(u, avatarName)}</div></div></header><div class="pageview">${S.page === "home" || S.page === "setup" ? "" : publicBanner()}${content}${foot()}</div></main>${mobileNavigation()}</div>${S.dialog ? dialogMarkup() : ""}`;
 }
 function homePage() {
   const { profile, user, limits } = S.me;
@@ -1011,7 +1011,7 @@ function homePage() {
           <span class="status-badge">${savedCount} đã lưu</span>
         </div>
         <div class="bento-listing-plain">
-          <strong class="bento-listing-title">${savedCount ? `Bạn đang lưu ${savedCount} hồ sơ phù hợp` : "Lọc theo khu vực & nếp sống"}</strong>
+          <strong class="bento-listing-title">${savedCount ? `Bạn đang lưu ${savedCount} hồ sơ phù hợp` : "Lọc theo khu vực và nếp sống"}</strong>
           <p class="fsmall muted" style="margin:4px 0 0">Xem giải thích từng tiêu chí khớp thói quen trước khi nhắn tin.</p>
         </div>
         <div class="dash-tile-foot">${button(savedCount ? "go-saved-nav" : "go-discover", savedCount ? "Mở hồ sơ đã lưu" : "Mở trang Tìm bạn", "btn btn-outline btn-sm full", savedCount ? 'data-page="saved"' : "")}</div>
@@ -1028,7 +1028,7 @@ function homePage() {
       ${statusCardHtml}
       <article class="dash-tile bento-activity">
         <div class="bento-tile-head">
-          <span class="dash-tile-label">Kết nối &amp; Lượt mời</span>
+          <span class="dash-tile-label">Kết nối và lượt mời</span>
           <button type="button" class="mini-action" data-action="go-activity">Mở hộp thư</button>
         </div>
         <div class="bento-kpi-trio">
@@ -1089,10 +1089,10 @@ const roomRuleOptions = [
 ] as const;
 const passCategoryLabels: Record<PassCategory, string> = {
   furniture: "Nội thất (bàn, ghế, tủ)",
-  appliance: "Điện lạnh & Quạt",
+  appliance: "Điện lạnh và quạt",
   kitchen: "Đồ bếp",
-  study: "Học tập & Làm việc",
-  decor: "Chăn ga & Đồ phòng",
+  study: "Học tập và làm việc",
+  decor: "Chăn ga và đồ phòng",
   other: "Đồ dùng khác",
 };
 const passConditionLabels: Record<PassCondition, string> = {
@@ -1114,7 +1114,7 @@ function publicListingsShell(content: string) {
   return `<main class="public-listings"><header class="public-listings-header">
     <a class="brand-line" href="/" data-action="go-landing"><span class="brand-symbol">${svg(svgPaths.home, 19)}</span><span class="brandname">Roommate<span>Match</span></span></a>
     <nav style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-      <a href="/?tin=all" data-page="listings" style="font-size:13.5px;font-weight:600;color:${S.page === "listings" || S.page === "listing-detail" ? "var(--forest)" : "var(--text-muted)"}">Tìm trọ &amp; Ở ghép</a>
+      <a href="/?tin=all" data-page="listings" style="font-size:13.5px;font-weight:600;color:${S.page === "listings" || S.page === "listing-detail" ? "var(--forest)" : "var(--text-muted)"}">Tìm trọ và ở ghép</a>
       <a href="/?pass-do=all" data-page="pass-market" style="font-size:13.5px;font-weight:600;color:${S.page === "pass-market" || S.page === "pass-detail" ? "var(--forest)" : "var(--text-muted)"}">Chợ Pass đồ</a>
       <a href="/?register=1" data-action="go-register" class="btn btn-primary btn-sm" style="text-decoration:none">Tạo hồ sơ</a>
       ${button("listing-auth", "Đăng nhập", "btn btn-outline btn-sm")}
@@ -1171,7 +1171,7 @@ function listingsPage() {
     ["full-room", "Thuê nguyên phòng"],
     ["sublease", "Sang nhượng phòng"],
   ];
-  return `${hdr("TÌM TRỌ & Ở GHÉP", "Phòng trọ, ở ghép & sang nhượng", "Rõ tiền phòng, cọc, điện nước và danh sách mục cần hỏi trước khi xem.",
+  return `${hdr("TÌM TRỌ VÀ Ở GHÉP", "Phòng trọ, ở ghép và sang nhượng", "Rõ tiền phòng, cọc, điện nước và danh sách mục cần hỏi trước khi xem.",
       `<div class="connection-actions"><a class="btn btn-outline btn-sm" href="#contract-scan" data-page="contract-scan">Soi hợp đồng thuê trọ</a>${button("manage-listing", "Đăng tin phòng")}</div>`)}
     ${smartSearchBarHtml("listings", "Gõ tự nhiên: ví dụ “phòng khép kín Mỗ Lao dưới 2tr5, có điều hòa” hoặc “sang nhượng Triều Khúc”...")}
     <div class="listing-type-tabs" role="tablist" aria-label="Phân loại tin phòng">
@@ -1245,7 +1245,7 @@ function listingDetailPage() {
       <div class="spec-cell"><span>Giá điện</span><b>${esc(specs?.electric_price || "Chưa ghi rõ")}</b></div>
       <div class="spec-cell"><span>Tiền nước</span><b>${esc(specs?.water_price || "Chưa ghi rõ")}</b></div>
       <div class="spec-cell"><span>Phí dịch vụ / mạng</span><b>${specs?.service_fee != null ? money(specs.service_fee) + "/tháng" : "Chưa ghi rõ"}</b></div>
-      <div class="spec-cell"><span>Kiểu phòng &amp; Diện tích</span><b>${esc([specs?.room_style, specs?.area_m2 ? `${specs.area_m2} m²` : ""].filter(Boolean).join(" · ") || "Chưa ghi rõ")}</b></div>
+      <div class="spec-cell"><span>Kiểu phòng và diện tích</span><b>${esc([specs?.room_style, specs?.area_m2 ? `${specs.area_m2} m²` : ""].filter(Boolean).join(" · ") || "Chưa ghi rõ")}</b></div>
       <div class="spec-cell"><span>Nhà vệ sinh</span><b>${specs?.private_bathroom === true ? "Khép kín riêng" : specs?.private_bathroom === false ? "Dùng chung" : "Chưa ghi rõ"}</b></div>
     </div>
     ${specs?.amenities?.length ? `<div style="margin-top:12px"><span class="fsmall muted">Tiện nghi có sẵn</span><div class="amenity-tags">${specs.amenities.map((a) => `<span class="tiny-tag">${esc(a)}</span>`).join("")}</div></div>` : ""}
@@ -1279,7 +1279,7 @@ function myListingPage() {
   const specs: RoomListingSpecs | undefined = editor ? undefined : current?.specs;
   const selectedAmenities = new Set(specs?.amenities ?? []);
   const selectedRules = new Set(specs?.house_rules ?? []);
-  return `${hdr("TIN PHÒNG CỦA TÔI", editor ? "Kiểm tra bản nháp từ trợ lý" : current ? "Quản lý tin phòng & ở ghép" : "Đăng tin phòng / ở ghép",
+  return `${hdr("TIN PHÒNG CỦA TÔI", editor ? "Kiểm tra bản nháp từ trợ lý" : current ? "Quản lý tin phòng và ở ghép" : "Đăng tin phòng / ở ghép",
     editor ? "Bổ sung các mục còn trống và kiểm tra nội dung trước khi xác nhận."
       : current ? (current.open ? "Tin đang hiển thị công khai." : "Tin hiện đã đóng hoặc hết hạn.") : "Ghi rõ tiền cọc và điện nước giúp người xem tin tưởng và đỡ mất công hỏi đi hỏi lại.")}
     <form id="listing-form" class="panel listing-detail-panel">
@@ -1287,8 +1287,8 @@ function myListingPage() {
         <p class="side-note">${editor.replaces_existing ? "Khi đăng, bản nháp sẽ thay nội dung tin hiện có của bạn." : "Bản nháp chưa xuất hiện trên bảng tin."}</p>` : ""}
       <div class="photo-upload-box">
         <div>
-          <strong style="font-size:13.5px;color:var(--forest)">Ảnh phòng &amp; Tự điền nhanh từ ảnh</strong>
-          <p class="fsmall muted" style="margin:2px 0 0">Chọn ảnh chụp phòng (JPEG/PNG/WebP) để tự gợi ý tiện nghi, tiêu đề &amp; mô tả — hoặc lưu ảnh thật lên tin phòng của bạn (tối đa 3 ảnh).</p>
+          <strong style="font-size:13.5px;color:var(--forest)">Ảnh phòng và tự điền nhanh từ ảnh</strong>
+          <p class="fsmall muted" style="margin:2px 0 0">Chọn ảnh chụp phòng (JPEG/PNG/WebP) để tự gợi ý tiện nghi, tiêu đề và mô tả — hoặc lưu ảnh thật lên tin phòng của bạn (tối đa 3 ảnh).</p>
         </div>
         ${photoGalleryHtml(current?.photos, true)}
         <div class="photo-upload-actions">
@@ -1312,7 +1312,7 @@ function myListingPage() {
         <label class="field"><span>Ngày dự kiến vào ở</span><input type="date" name="move_in" required value="${esc(item?.move_in)}"></label>
       </div>
       <div class="room-cost-card" style="margin:16px 0">
-        <strong style="display:block;margin-bottom:10px;font-size:14px;color:var(--forest)">Chi tiết phòng &amp; Phí phát sinh (giúp người xem biết tổng chi phí thật)</strong>
+        <strong style="display:block;margin-bottom:10px;font-size:14px;color:var(--forest)">Chi tiết phòng và phí phát sinh (giúp người xem biết tổng chi phí thật)</strong>
         <div class="setup-fields">
           <label class="field"><span>Tiền cọc (đồng, tùy chọn)</span><input type="number" name="spec_deposit" min="0" max="100000000" step="100000" value="${specs?.deposit ?? ""}" placeholder="Ví dụ: 2000000"></label>
           <label class="field"><span>Phí dịch vụ / mạng / rác (đ/tháng)</span><input type="number" name="spec_service_fee" min="0" max="10000000" step="10000" value="${specs?.service_fee ?? ""}" placeholder="Ví dụ: 150000"></label>
@@ -1351,7 +1351,7 @@ function myListingPage() {
 function passMarketPage() {
   const f = S.passFilters;
   const results = S.passResults;
-  return `${hdr("CHỢ PASS ĐỒ SINH VIÊN", "Pass lại & tìm đồ phòng trọ gần bạn", "Bàn học, quạt, tủ lạnh mini, bếp từ hay đồ tặng 0đ quanh khu bạn ở — xem trực tiếp, không cọc mù.",
+  return `${hdr("CHỢ PASS ĐỒ SINH VIÊN", "Pass lại và tìm đồ phòng trọ gần bạn", "Bàn học, quạt, tủ lạnh mini, bếp từ hay đồ tặng 0đ quanh khu bạn ở — xem trực tiếp, không cọc mù.",
       button("manage-pass", S.me ? "Đăng đồ pass / Tin của tôi" : "Đăng đồ pass"))}
     ${smartSearchBarHtml("pass", "Gõ tự nhiên: ví dụ “tủ lạnh mini dưới 2tr Hà Đông”, “bàn học gỗ”, “đồ tặng miễn phí”...")}
     <form id="pass-filters" class="panel filter-bar-panel">
@@ -1396,7 +1396,7 @@ function passMarketPage() {
           <p class="pass-desc-snippet">${esc(item.description)}</p>
           <div class="pass-card-foot">
             <span class="fsmall muted">${ago(item.updated)}</span>
-            <a class="btn btn-outline btn-sm" href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}">Xem &amp; Hỏi mua</a>
+            <a class="btn btn-outline btn-sm" href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}">Xem và hỏi mua</a>
           </div>
         </article>`;
       }).join("")}</div>` : dataEmpty(svg(svgPaths.passBag, 26), "Chưa có món đồ phù hợp", "Thử bỏ bớt bộ lọc hoặc đăng món đồ bạn muốn pass lại.", button("manage-pass", "Đăng đồ pass"))}
@@ -1501,19 +1501,19 @@ function passDetailPage() {
 function myPassPage() {
   const items = S.myPassItems ?? [];
   const helper = S.passHelperResult;
-  return `${hdr("ĐỒ PASS CỦA TÔI", "Đăng đồ chuyển trọ & quản lý tin", "Nhượng lại đồ cũ cho sinh viên quanh khu vực đỡ phí, lại nhanh gọn trước ngày trả phòng.",
+  return `${hdr("ĐỒ PASS CỦA TÔI", "Đăng đồ chuyển trọ và quản lý tin", "Nhượng lại đồ cũ cho sinh viên quanh khu vực đỡ phí, lại nhanh gọn trước ngày trả phòng.",
       '<a class="btn btn-outline" href="/?pass-do=all" data-page="pass-market">← Chợ Pass đồ</a>')}
     <section class="panel listing-detail-panel">
       <h2 style="margin-top:0">Đăng món đồ cần pass hoặc tặng</h2>
       <form id="pass-create-form">
         <div class="photo-upload-box" style="margin-top:0">
           <div>
-            <strong style="font-size:13.5px;color:var(--forest)">Chụp ảnh món đồ để tự điền thông tin &amp; định giá</strong>
+            <strong style="font-size:13.5px;color:var(--forest)">Chụp ảnh món đồ để tự điền thông tin và định giá</strong>
             <p class="fsmall muted" style="margin:2px 0 0">Chọn 1 ảnh món đồ (JPEG/PNG/WebP), hệ thống sẽ nhận diện tên món, tình trạng, gợi ý giá pass và viết mô tả giúp bạn.</p>
           </div>
           <div class="photo-upload-actions">
             <input type="file" id="pass-vision-input" accept="image/jpeg,image/png,image/webp" style="max-width:260px;font-size:13px">
-            <button type="button" class="btn btn-ai btn-sm" data-action="vision-fill-pass" ${S.visionLoading ? "disabled" : ""}>${S.visionLoading ? "Đang nhận diện..." : "Quét ảnh tự điền & định giá"}</button>
+            <button type="button" class="btn btn-ai btn-sm" data-action="vision-fill-pass" ${S.visionLoading ? "disabled" : ""}>${S.visionLoading ? "Đang nhận diện..." : "Quét ảnh tự điền và định giá"}</button>
           </div>
         </div>
         <div class="setup-fields">
@@ -1535,7 +1535,7 @@ function myPassPage() {
               <p class="fsmall muted" style="margin:2px 0 0">Nhập tên món, tình trạng và giá mua mới (nếu nhớ), hệ thống sẽ gợi ý khoảng giá pass hợp lý và viết nháp mô tả gọn gàng.</p>
             </div>
             <button type="button" class="btn btn-ai btn-sm" data-action="run-pass-helper" ${S.passHelperLoading ? "disabled" : ""}>
-              ${S.passHelperLoading ? "Đang tính..." : "Gợi ý giá & mô tả"}
+              ${S.passHelperLoading ? "Đang tính..." : "Gợi ý giá và mô tả"}
             </button>
           </div>
           ${helper ? `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--ai-border);font-size:13px">
@@ -1563,7 +1563,7 @@ function myPassPage() {
           <h3><a href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}">${esc(item.title)}</a></h3>
           <div class="pass-price-main ${item.price === 0 ? "is-free" : ""}">${item.price === 0 ? "Tặng miễn phí" : money(item.price)}</div>
           <div class="connection-actions" style="margin-top:auto">
-            <a class="btn btn-outline btn-sm" href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}">Mở &amp; xem tin hỏi</a>
+            <a class="btn btn-outline btn-sm" href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}">Mở và xem tin hỏi</a>
             ${item.status !== "sold" ? button("pass-status", "Đánh dấu đã pass", "btn btn-outline btn-sm", `data-id="${esc(item.id)}" data-status="sold"`) : ""}
             ${button("delete-pass", "Xóa", "btn btn-danger btn-sm", `data-id="${esc(item.id)}"`)}
           </div>
@@ -2221,7 +2221,7 @@ function lifestyleQuestions() {
     })
     .join("");
 
-  return `<p class="muted">Đầy đủ 12 nhóm chủ đề (A–L) về giờ ngủ, tiếng ồn, bếp &amp; mùi thức ăn, nhà vệ sinh, điều hòa, khách, dị ứng thú cưng, đồ dùng, không gian, tiền nong và riêng tư. Bạn có thể sửa nhanh từng mục tại đây hoặc bấm “Bắt đầu trả lời từng câu” ở trên.</p>
+  return `<p class="muted">Đầy đủ 12 nhóm chủ đề (A–L) về giờ ngủ, tiếng ồn, bếp và mùi thức ăn, nhà vệ sinh, điều hòa, khách, dị ứng thú cưng, đồ dùng, không gian, tiền nong và riêng tư. Bạn có thể sửa nhanh từng mục tại đây hoặc bấm “Bắt đầu trả lời từng câu” ở trên.</p>
     <div class="lifestyle-impact-banner">
       <div class="lifestyle-impact-grid">
         <div class="lifestyle-impact-card"><strong>Đọc đúng nếp sống thật</strong>Đánh sâu vào thói quen hàng ngày thay vì chỉ tick chung chung.</div>
@@ -2306,7 +2306,7 @@ function setupPage() {
   let showSkip = false;
 
   if (card.kind === "basics") {
-    headingText = "Thông tin cơ bản & Ngân sách tìm phòng";
+    headingText = "Thông tin cơ bản và ngân sách tìm phòng";
     subText = "Điền nhanh thông tin nền để bắt đầu bộ câu hỏi tương tác 12 chủ đề A–L.";
     bodyHtml = `<details class="adaptive-paste-details">
         <summary>Có sẵn tin tìm bạn ở ghép trên Facebook/Zalo? Dán để tự điền nhanh</summary>
@@ -2373,7 +2373,7 @@ function setupPage() {
   } else {
     headingText = "Chân dung sống chung của bạn";
     subText = "Rà nhanh lại những nguyên tắc quan trọng trước khi lưu và mở danh sách người hợp nhịp.";
-    continueLabel = S.busy ? "Đang lưu…" : S.setupRecheck ? "Lưu cập nhật hồ sơ" : "Lưu hồ sơ & Xem gợi ý";
+    continueLabel = S.busy ? "Đang lưu…" : S.setupRecheck ? "Lưu cập nhật hồ sơ" : "Lưu hồ sơ và xem gợi ý";
     const summaryCards = flow
       .map((c, i) => ({ c, i }))
       .filter(({ c }) => c.kind === "habit_tolerance" || c.kind === "scenario")
@@ -2509,7 +2509,7 @@ function studentVerificationPanel() {
         <button type="submit" class="btn btn-primary" style="margin-top:12px">Gửi ảnh để xác minh</button>
       </form>`
       : canUpload
-        ? '<p class="muted">Lưu hồ sơ ở tab Thông tin &amp; AI để gửi ảnh.</p>'
+        ? '<p class="muted">Lưu hồ sơ ở tab Thông tin cơ bản để gửi ảnh.</p>'
         : "";
   const remove =
     request && ["pending", "approved"].includes(request.status)
@@ -2633,7 +2633,7 @@ function profilePage() {
       <form id="profile-form">
         <div class="form-layout">
           <section class="panel">
-            <div class="sectionline" style="margin:0 0 14px"><h2>Thông tin &amp; Ngân sách</h2><span class="chip">Cơ bản</span></div>
+            <div class="sectionline" style="margin:0 0 14px"><h2>Thông tin và ngân sách</h2><span class="chip">Cơ bản</span></div>
             <div class="field"><label>Tên hiển thị</label><input required maxlength="60" name="name" value="${esc(p.name || u.name)}"></div>
             <div class="setup-fields">
               <div class="field"><label>Tuổi</label><input required type="number" name="age" min="18" max="80" value="${p.age}"></div>
@@ -2648,7 +2648,7 @@ function profilePage() {
             <div class="field" style="margin-bottom:0"><label>Dự kiến chuyển đến sau (ngày)${aiBadgeAndStyle("move_days").chip}</label><input required type="number" name="move_days" min="0" max="365" value="${p.move_days}"></div>
           </section>
           <section class="panel">
-            <div class="sectionline" style="margin:0 0 14px"><h2>Giới thiệu &amp; Ranh giới nhanh</h2></div>
+            <div class="sectionline" style="margin:0 0 14px"><h2>Giới thiệu và ranh giới nhanh</h2></div>
             <div class="field"><label>Giới thiệu ngắn (không ghi số điện thoại)</label><textarea name="bio" maxlength="600" rows="4" placeholder="Mình tìm bạn ở ghép lâu dài...">${esc(p.bio || "")}</textarea><div style="margin-top:8px">${button("open-ai", "Gợi ý đoạn giới thiệu", "btn btn-outline btn-sm ai-trigger", `data-status="bio"`)}</div></div>
             <div class="profile-switches">
               <label class="switch-label"><span>Không muốn ở cùng người hút thuốc</span><input type="checkbox" name="no_smoking" ${p.no_smoking ? "checked" : ""}></label>
@@ -2714,7 +2714,7 @@ function profilePage() {
     <div class="profile-tabs-shell">
       <div class="profile-tabs" role="tablist" aria-label="Các mục hồ sơ">
         <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "basics"}" data-action="switch-profile-tab" data-tab="basics">Thông tin cơ bản</button>
-        <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "habits"}" data-action="switch-profile-tab" data-tab="habits">Thói quen &amp; Ranh giới</button>
+        <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "habits"}" data-action="switch-profile-tab" data-tab="habits">Thói quen và ranh giới</button>
         <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "lifestyle"}" data-action="switch-profile-tab" data-tab="lifestyle">12 chủ đề chi tiết <span class="tab-pill-count">${lifestyleAnswered}/${scenarios.length}</span></button>
         <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "verification"}" data-action="switch-profile-tab" data-tab="verification">Xác minh giấy tờ</button>
       </div>
@@ -2726,7 +2726,7 @@ function profilePage() {
 function settingsPage() {
   const u = S.me.user;
   const p = S.me.profile;
-  return `${hdr("CÀI ĐẶT", "Tài khoản & Quyền riêng tư", "Quản lý thông tin đăng nhập, bảo mật và quyền dữ liệu cá nhân.")}
+  return `${hdr("CÀI ĐẶT", "Tài khoản và quyền riêng tư", "Quản lý thông tin đăng nhập, bảo mật và quyền dữ liệu cá nhân.")}
     <div style="max-width:860px;margin-top:20px;display:flex;flex-direction:column;gap:20px">
       <div class="panel">
         <div class="sectionline" style="margin-top:0">
@@ -3232,7 +3232,7 @@ function agreementPanel(other: string) {
             <input type="text" id="edit-clause-clause" value="${esc(c.clause)}" maxlength="160">
           </div>
           <div style="margin-bottom:12px">
-            <label class="fsmall muted" style="display:block;margin-bottom:3px">Chi tiết cụ thể & đo lường được (≤ 200 ký tự):</label>
+            <label class="fsmall muted" style="display:block;margin-bottom:3px">Chi tiết cụ thể và đo lường được (≤ 200 ký tự):</label>
             <textarea id="edit-clause-detail" maxlength="200" rows="3">${esc(c.detail)}</textarea>
           </div>
           <div style="display:flex;gap:8px">
@@ -3278,7 +3278,7 @@ function agreementPanel(other: string) {
           <input type="text" id="add-clause-clause" placeholder="Tóm tắt ngắn gọn quy ước..." maxlength="160" style="width:100%;font-size:13px;padding:6px 10px;border:1px solid var(--border);border-radius:6px">
         </div>
         <div style="margin-bottom:12px">
-          <label class="fsmall muted" style="display:block;margin-bottom:3px">Chi tiết cụ thể & đo lường được (≤ 200 ký tự):</label>
+          <label class="fsmall muted" style="display:block;margin-bottom:3px">Chi tiết cụ thể và đo lường được (≤ 200 ký tự):</label>
           <textarea id="add-clause-detail" placeholder="Mô tả cụ thể giờ giấc, tần suất, chi phí..." maxlength="200" rows="3" style="width:100%;font-size:13px;padding:6px 10px;border:1px solid var(--border);border-radius:6px"></textarea>
         </div>
         <div style="display:flex;gap:8px">
@@ -3383,8 +3383,8 @@ function chatPage() {
   const quickBar = chat.can_message
     ? `<div class="chat-quick-bar">
         ${[
-          ["Hỏi điện nước & cọc", "Chào bạn, cho mình hỏi tổng tiền điện, nước, dịch vụ và tiền cọc phòng mỗi tháng tầm bao nhiêu ạ?"],
-          ["Hỏi giờ ngủ & khách", "Bạn thường ngủ tầm mấy giờ và có hay đón bạn bè qua phòng cuối tuần không?"],
+          ["Hỏi điện nước và cọc", "Chào bạn, cho mình hỏi tổng tiền điện, nước, dịch vụ và tiền cọc phòng mỗi tháng tầm bao nhiêu ạ?"],
+          ["Hỏi giờ ngủ và khách", "Bạn thường ngủ tầm mấy giờ và có hay đón bạn bè qua phòng cuối tuần không?"],
           ["Hẹn qua xem phòng", "Chiều mai hoặc cuối tuần này bạn có tiện để mình qua xem phòng và trao đổi trực tiếp không?"],
           ["Hỏi hợp đồng", "Hợp đồng phòng hiện đứng tên ai và nếu cần chuyển đi thì báo trước bao lâu ạ?"],
         ]
@@ -3444,7 +3444,7 @@ function housePage() {
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap">
         <div>
           <h3 style="margin:0 0 4px;font-size:17px;font-family:var(--font-display)">Đang ở ghép sẵn ngoài đời?</h3>
-          <p class="fsmall muted" style="margin:0">Tạo ngay 1 đường dẫn mời gửi cho bạn cùng phòng hiện tại để vào dùng chung bảng chia tiền, thỏa thuận &amp; Check-in hòa giải trong 1 phút.</p>
+          <p class="fsmall muted" style="margin:0">Tạo ngay 1 đường dẫn mời gửi cho bạn cùng phòng hiện tại để vào dùng chung bảng chia tiền, thỏa thuận và Check-in hòa giải trong 1 phút.</p>
         </div>
       </div>
       <form id="direct-invite-form" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:center">
@@ -3470,11 +3470,11 @@ function fmtDate(iso: string | null | undefined, full = false): string {
 }
 
 const CHECKIN_ISSUE_LIST = [
-  { id: "ac_electric", label: "Điều hòa & tiền điện" },
-  { id: "sleep_noise", label: "Giờ ngủ, đèn & tiếng ồn" },
+  { id: "ac_electric", label: "Điều hòa và tiền điện" },
+  { id: "sleep_noise", label: "Giờ ngủ, đèn và tiếng ồn" },
   { id: "cleaning", label: "Dọn dẹp khu vực chung" },
   { id: "guests_partner", label: "Bạn bè / người yêu ghé phòng" },
-  { id: "shared_money", label: "Chia tiền & đồ dùng chung" },
+  { id: "shared_money", label: "Chia tiền và đồ dùng chung" },
   { id: "schedule_change", label: "Đổi lịch học / ca làm" },
   { id: "pets_belongings", label: "Thú cưng / đồ cá nhân" },
   { id: "moving_out", label: "Dự định dọn đi / tìm người thay" },
@@ -3562,7 +3562,7 @@ function checkinSectionHtml(checkins: HouseholdCheckinDto[], otherName: string) 
     : `<div class="panel"><p class="fsmall muted" style="margin:0">Chưa có phiên check-in nào. Bạn có thể mở Check-in ngày 7, ngày 30 hoặc khi có thay đổi lịch sinh hoạt để hai bên điều chỉnh thỏa thuận êm đẹp.</p></div>`;
 
   return `<div class="sectionline">
-      <h2>Check-in sống chung &amp; Cập nhật thỏa thuận</h2>
+      <h2>Check-in sống chung và cập nhật thỏa thuận</h2>
       <div class="connection-actions">
         ${button("start-checkin", "Mở Check-in ngày 7", "btn btn-outline btn-sm", 'data-status="day7"')}
         ${button("start-checkin", "Mở Check-in ngày 30", "btn btn-outline btn-sm", 'data-status="day30"')}
@@ -3598,7 +3598,7 @@ function contractScanPage() {
           </div>
         </div>
         <div class="setup-controls" style="margin-top:10px">
-          <span class="fsmall muted">Tự động ẩn SĐT &amp; CCCD. Chỉ mang tính tham khảo thực tế.</span>
+          <span class="fsmall muted">Tự động ẩn SĐT và CCCD. Chỉ mang tính tham khảo thực tế.</span>
           <button type="submit" class="btn btn-primary" ${S.contractLoading ? "disabled" : ""}>${S.contractLoading ? "Đang kiểm tra..." : "Kiểm tra điều khoản"}</button>
         </div>
       </form>
@@ -4129,7 +4129,7 @@ function dialogMarkup() {
           ${scoreBreakdown(m)}
           <section>
             <div class="drawer-section-title">
-              <span>Phân tích thói quen &amp; ranh giới</span>
+              <span>Phân tích thói quen và ranh giới</span>
               <span class="chip ${m.eligible ? "accepted" : "pending"}">${m.eligible ? "✓ Đạt ngưỡng sàng lọc" : "Cần trao đổi"}</span>
             </div>
             <div class="drawer-habit-list">${habitRows}</div>
@@ -4602,7 +4602,7 @@ function renderAssistant() {
   const quickPromptsHtml = assistantQuickChips();
   const contextLabel = S.me
     ? `Đang xem: ${esc(titlemap[S.page])}`
-    : "Sẵn sàng giải đáp &amp; hỗ trợ";
+    : "Sẵn sàng giải đáp và hỗ trợ";
 
   rootEl.innerHTML = `
     <section class="assistant-panel" aria-label="Khung chat Trợ lý RoommateMatch" role="region">

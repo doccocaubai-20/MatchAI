@@ -306,7 +306,7 @@ const COMPARE_ROWS: Record<
       note: "Đáp ứng giới hạn chênh tối đa 45 ngày nên giữ điểm thời điểm chuyển ở mức cao.",
     },
     {
-      label: "Điều kiện hút thuốc & thú cưng",
+      label: "Điều kiện hút thuốc và thú cưng",
       badge: "Đạt điều kiện cứng",
       badgeTone: "good",
       note: "Không có xung đột điều kiện bắt buộc về khói thuốc hoặc vật nuôi trong nhà.",
@@ -568,7 +568,7 @@ export function renderJourneyScreen(step: 0 | 1 | 2): string {
     <div class="lp-ui-clause-list">
       <div class="lp-ui-clause">
         <div class="lp-ui-clause-top">
-          <div><span class="chip">Giờ yên tĩnh &amp; Nghỉ ngơi</span> <span class="chip chip-rule">Mẫu</span></div>
+          <div><span class="chip">Giờ yên tĩnh và nghỉ ngơi</span> <span class="chip chip-rule">Mẫu</span></div>
           <div class="lp-ui-btn-row"><span class="btn btn-outline btn-sm lp-ui-btn-static">Sửa</span><span class="btn btn-outline btn-sm lp-ui-btn-static">Xóa</span></div>
         </div>
         <strong>1. Giữ không gian yên tĩnh từ 23:00 đến 06:30 sáng hôm sau</strong>
@@ -576,7 +576,7 @@ export function renderJourneyScreen(step: 0 | 1 | 2): string {
       </div>
       <div class="lp-ui-clause">
         <div class="lp-ui-clause-top">
-          <div><span class="chip">Khách đến chơi &amp; Qua đêm</span> <span class="chip chip-ai">Đề xuất dung hòa</span></div>
+          <div><span class="chip">Khách đến chơi và qua đêm</span> <span class="chip chip-ai">Đề xuất dung hòa</span></div>
           <div class="lp-ui-btn-row"><span class="btn btn-outline btn-sm lp-ui-btn-static">Sửa</span><span class="btn btn-outline btn-sm lp-ui-btn-static">Xóa</span></div>
         </div>
         <strong>2. Báo trước ít nhất 24 giờ và có sự đồng thuận trước khi đón khách</strong>
@@ -584,7 +584,7 @@ export function renderJourneyScreen(step: 0 | 1 | 2): string {
       </div>
     </div>
     <div class="lp-ui-house-foot">
-      <span>Góc sống chung · Chi phí chia 50/50 · Nhắc check-in ngày 7 &amp; ngày 30</span>
+      <span>Góc sống chung · Chi phí chia 50/50 · Nhắc check-in ngày 7 và ngày 30</span>
       <span class="btn btn-primary btn-sm lp-ui-btn-static">Mở Góc sống chung →</span>
     </div>
   </div>`;
@@ -612,7 +612,7 @@ function renderDemoResponseCard(key: LandingDemoPromptKey): string {
                     <div>Ngân sách: <strong>${fmtMoneyK(p.budgetMin)}–${fmtMoneyK(p.budgetMax)}/tháng</strong></div>
                   </div>
                   <div class="assistant-card-actions">
-                    <a href="/?register=1" class="lp-sample-link" data-action="go-auth" data-mode="register">Tạo hồ sơ để tìm &amp; lưu người thật ${ico(ARROW_SVG, 14)}</a>
+                    <a href="/?register=1" class="lp-sample-link" data-action="go-auth" data-mode="register">Tạo hồ sơ để tìm và lưu người thật ${ico(ARROW_SVG, 14)}</a>
                   </div>
                 </div>`,
               )
@@ -681,7 +681,7 @@ export function renderLandingPage(): string {
         ${brandMarkup(true)}
         <nav class="lp-nav" aria-label="Điều hướng trang giới thiệu">
           <a href="#cach-hoat-dong" class="lp-nav-link">Cách ở ghép</a>
-          <a href="/?tin=all" class="lp-nav-link" data-page="listings">Tìm trọ &amp; Ở ghép</a>
+          <a href="/?tin=all" class="lp-nav-link" data-page="listings">Tìm trọ và ở ghép</a>
           <a href="/?pass-do=all" class="lp-nav-link" data-page="pass-market">Chợ Pass đồ</a>
           <a href="/?auth=login" class="lp-nav-link" data-action="go-auth" data-mode="login">Đăng nhập</a>
           <a href="/?register=1" class="btn btn-primary btn-sm lp-header-cta" data-action="go-auth" data-mode="register">Tạo hồ sơ</a>
@@ -695,7 +695,7 @@ export function renderLandingPage(): string {
       </div>
       <nav id="lp-mobile-drawer" class="lp-mobile-drawer" ${landingState.mobileMenuOpen ? "" : "hidden"} aria-label="Menu di động">
         <a href="#cach-hoat-dong" class="lp-mobile-link" data-action="lp-close-menu">Cách ở ghép</a>
-        <a href="/?tin=all" class="lp-mobile-link" data-page="listings">Tìm trọ &amp; Ở ghép</a>
+        <a href="/?tin=all" class="lp-mobile-link" data-page="listings">Tìm trọ và ở ghép</a>
         <a href="/?pass-do=all" class="lp-mobile-link" data-page="pass-market">Chợ Pass đồ</a>
         <a href="/?auth=login" class="lp-mobile-link" data-action="go-auth" data-mode="login">Đăng nhập</a>
       </nav>
@@ -790,12 +790,12 @@ export function renderLandingPage(): string {
           </div>
           <div class="lp-eco-grid">
             <article class="lp-eco-card">
-              <h3>Ghép bạn hai chiều &amp; Thử sống chung</h3>
+              <h3>Ghép bạn hai chiều và thử sống chung</h3>
               <p>16 tình huống đời thực từ điều hòa mùa nóng, người yêu ghé phòng đến cách nhắc tiền — nói trước khi đặt cọc.</p>
               <a href="/?register=1" class="lp-sample-link" data-action="go-auth" data-mode="register">Làm hồ sơ 2 phút</a>
             </article>
             <article class="lp-eco-card">
-              <h3>Tìm trọ, Ở ghép &amp; Sang nhượng</h3>
+              <h3>Tìm trọ, ở ghép và sang nhượng</h3>
               <p>Tách rõ tiền phòng, cọc, giá điện nước, phí dịch vụ và tự đánh dấu những khoản còn thiếu để bạn nhớ hỏi chủ nhà.</p>
               <a href="/?tin=all" class="lp-sample-link" data-page="listings">Xem bảng tin phòng</a>
             </article>
@@ -916,7 +916,7 @@ export function renderLandingPage(): string {
           <p>RoommateMatch hỗ trợ tìm bạn ở ghép theo thói quen hai chiều. Hãy luôn gặp mặt ở nơi công cộng và kiểm tra kỹ trước khi đặt cọc.</p>
         </div>
         <nav class="lp-footer-links" aria-label="Liên kết nhanh">
-          <a href="/?tin=all" data-page="listings">Tìm trọ &amp; Ở ghép</a>
+          <a href="/?tin=all" data-page="listings">Tìm trọ và ở ghép</a>
           <a href="/?pass-do=all" data-page="pass-market">Chợ Pass đồ</a>
           <a href="/?auth=login" data-action="go-auth" data-mode="login">Đăng nhập</a>
           <a href="/?quyen-rieng-tu=1" data-action="go-privacy">Quyền riêng tư</a>
@@ -933,7 +933,7 @@ export function renderPrivacyPage(): string {
         ${brandMarkup(true)}
         <nav class="lp-nav" aria-label="Điều hướng quyền riêng tư">
           <a href="/" class="lp-nav-link" data-action="lp-home">Trang giới thiệu</a>
-          <a href="/?tin=all" class="lp-nav-link" data-page="listings">Tìm trọ &amp; Ở ghép</a>
+          <a href="/?tin=all" class="lp-nav-link" data-page="listings">Tìm trọ và ở ghép</a>
           <a href="/?pass-do=all" class="lp-nav-link" data-page="pass-market">Chợ Pass đồ</a>
           <a href="/?auth=login" class="lp-nav-link" data-action="go-auth" data-mode="login">Đăng nhập</a>
           <a href="/?register=1" class="btn btn-primary btn-sm lp-header-cta" data-action="go-auth" data-mode="register">Tạo hồ sơ</a>

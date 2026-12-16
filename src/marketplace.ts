@@ -120,7 +120,7 @@ export function computeListingMeta(
   const missing: string[] = [];
 
   if (!specs || specs.deposit === null || specs.deposit === undefined) {
-    missing.push("Tiền cọc & điều kiện hoàn cọc");
+    missing.push("Tiền cọc và điều kiện hoàn cọc");
   }
   if (!specs?.electric_price?.trim()) {
     missing.push("Giá điện mỗi số");
@@ -132,7 +132,7 @@ export function computeListingMeta(
     missing.push("Nhà vệ sinh riêng hay chung");
   }
   if (!specs?.house_rules?.length) {
-    missing.push("Giờ đóng cổng & quy định khách");
+    missing.push("Giờ đóng cổng và quy định khách");
   }
 
   return { estimated_monthly_total, missing_to_ask: missing };

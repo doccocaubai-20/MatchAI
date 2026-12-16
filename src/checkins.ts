@@ -5,11 +5,11 @@ export const CHECKIN_KINDS = ["day7", "day30", "change"] as const;
 export type CheckinKind = (typeof CHECKIN_KINDS)[number];
 
 export const CHECKIN_ISSUES = [
-  { id: "ac_electric", label: "Điều hòa & tiền điện" },
-  { id: "sleep_noise", label: "Giờ ngủ, đèn & tiếng ồn" },
-  { id: "cleaning", label: "Dọn dẹp & giữ khu vực chung" },
+  { id: "ac_electric", label: "Điều hòa và tiền điện" },
+  { id: "sleep_noise", label: "Giờ ngủ, đèn và tiếng ồn" },
+  { id: "cleaning", label: "Dọn dẹp và giữ khu vực chung" },
   { id: "guests_partner", label: "Bạn bè / người yêu ghé phòng" },
-  { id: "shared_money", label: "Chia tiền & đồ dùng chung" },
+  { id: "shared_money", label: "Chia tiền và đồ dùng chung" },
   { id: "schedule_change", label: "Đổi lịch học / ca làm" },
   { id: "pets_belongings", label: "Thú cưng hoặc đồ cá nhân" },
   { id: "moving_out", label: "Dự định chuyển đi / tìm người thay" },
@@ -34,12 +34,12 @@ export interface CheckinMediationOutput {
 
 const RULE_PROPOSALS: Record<CheckinIssueId, CheckinProposal> = {
   ac_electric: {
-    topic: "Điều hòa & tiền điện",
+    topic: "Điều hòa và tiền điện",
     clause: "Thống nhất mức nhiệt 26–27°C kèm quạt và chốt lại cách chia nếu dùng lệch rõ rệt.",
     detail: "Kiểm tra số công-tơ giữa tháng để cả hai chủ động điều chỉnh, tránh sốc hóa đơn cuối tháng.",
   },
   sleep_noise: {
-    topic: "Giờ nghỉ & ánh sáng",
+    topic: "Giờ nghỉ và ánh sáng",
     clause: "Sau 23h dùng tai nghe, tắt đèn chính và chỉ bật đèn bàn hướng riêng.",
     detail: "Nếu có tuần ôn thi hoặc làm đêm đột xuất, báo trước trong ngày để người kia chuẩn bị.",
   },
@@ -49,7 +49,7 @@ const RULE_PROPOSALS: Record<CheckinIssueId, CheckinProposal> = {
     detail: "Nếu bận đột xuất có thể nhắn đổi lượt sang hôm sau thay vì để tồn qua nhiều ngày.",
   },
   guests_partner: {
-    topic: "Khách & người thân ghé phòng",
+    topic: "Khách và người thân ghé phòng",
     clause: "Báo trước ít nhất 2–3 giờ trước khi đón khách và hỏi ý kiến cả hai nếu có nhu cầu ngủ lại.",
     detail: "Giữ tối đa số buổi khách ghé trong tuần để đảm bảo không gian nghỉ ngơi riêng tư.",
   },
@@ -64,12 +64,12 @@ const RULE_PROPOSALS: Record<CheckinIssueId, CheckinProposal> = {
     detail: "Thử áp dụng lịch mới trong 7 ngày rồi nhắn nhanh xem có cần tinh chỉnh thêm không.",
   },
   pets_belongings: {
-    topic: "Đồ cá nhân & không gian chung",
+    topic: "Đồ cá nhân và không gian chung",
     clause: "Phân rõ góc đồ cá nhân và thống nhất trước khi mang thêm đồ lớn hoặc thú cưng về phòng.",
     detail: "Mọi thay đổi ảnh hưởng không gian chung đều cần cả hai đồng thuận trước.",
   },
   moving_out: {
-    topic: "Chuyển đi & tìm người thay",
+    topic: "Chuyển đi và tìm người thay",
     clause: "Báo trước tối thiểu 30 ngày và cùng phối hợp tìm người ở thay phù hợp điều kiện phòng.",
     detail: "Đối soát đủ hóa đơn điện nước theo chỉ số công-tơ và bàn giao đồ chung trước ngày rời đi.",
   },
