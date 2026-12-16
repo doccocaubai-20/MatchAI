@@ -626,22 +626,22 @@ function skeletonCards(count = 4, gridClass = "") {
     <div class="skeleton-box" style="height:38px;margin-top:auto"></div>
   </article>`).join("")}</div>`;
 }
-function scoreRingSvg(score: number) {
-  const r = 21;
-  const c = 2 * Math.PI * r;
-  const clamped = Math.max(0, Math.min(100, Number(score) || 0));
-  const offset = c * (1 - clamped / 100);
-  const tier = clamped >= 88 ? "high" : clamped >= 70 ? "mid" : "low";
-  return `<div class="score-ring ${tier}" aria-label="Điểm phù hợp ${clamped} trên 100">
-    <svg viewBox="0 0 52 52" width="54" height="54" aria-hidden="true">
-      <circle class="score-ring-track" cx="26" cy="26" r="${r}"></circle>
-      <circle class="score-ring-fill" cx="26" cy="26" r="${r}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"></circle>
-    </svg>
-    <div class="score-ring-val"><strong>${clamped}</strong><span>điểm</span></div>
-  </div>`;
+function formatPersonName(name: string) {
+  const isDemo = /^\[Demo\]\s*/i.test(name);
+  const clean = name.replace(/^\[Demo\]\s*/i, "").trim() || name;
+  return `${esc(clean)}${isDemo ? `<span class="demo-tag" title="Hồ sơ mẫu minh họa">Mẫu</span>` : ""}`;
 }
-function hdr(kicker: string, heading: string, subtitle = "", action = "") {
-  return `<div class="intro"><div><div class="eyebrow">${kicker}</div><h1>${heading}</h1><p>${subtitle}</p></div>${action}</div>`;
+function scoreRingSvg(score: number, personId = "") {
+  const clamped = Math.max(0, Math.min(100, Number(score) || 0));
+  const tier = clamped >= 84 ? "high" : clamped >= 70 ? "mid" : "low";
+  const tip = "Điểm tổng hợp gồm nếp sống hai chiều, ngân sách, ngày chuyển và tình huống sống chung — bấm để xem chi tiết từng mục";
+  const inner = `<span class="score-pill-num"><strong>${clamped}</strong><small>/100</small></span><span class="score-pill-sub">Tổng điểm</span>`;
+  return personId
+    ? `<button type="button" class="score-pill ${tier}" data-action="view-person" data-id="${esc(personId)}" title="${tip}" aria-label="Điểm tổng hợp ${clamped} trên 100 — xem chi tiết">${inner}</button>`
+    : `<div class="score-pill ${tier}" title="${tip}" aria-label="Điểm tổng hợp ${clamped} trên 100">${inner}</div>`;
+}
+function hdr(_kicker: string, heading: string, subtitle = "", action = "") {
+  return `<div class="intro"><div><h1>${heading}</h1>${subtitle ? `<p>${subtitle}</p>` : ""}</div>${action ? `<div class="intro-actions">${action}</div>` : ""}</div>`;
 }
 function badge(s: ApiResponses["/invites"]["invites"][number]["status"]) {
   return `<span class="chip ${esc(s)}">${{ pending: "Đang chờ", accepted: "Đã đồng ý", declined: "Đã từ chối", expired: "Quá hạn", cancelled: "Đã hủy" }[s] || esc(s)}</span>`;
@@ -694,18 +694,17 @@ function authRightContent() {
         : S.forgotDelivery === "email"
           ? " Hãy kiểm tra hộp thư đến hoặc thư rác trong vài phút."
           : "";
-    return `<div class="eyebrow" style="color:var(--brand);margin-bottom:6px">KHÔI PHỤC TÀI KHOẢN</div>
-      <h2>Quên mật khẩu</h2>
+    return `<h2>Quên mật khẩu</h2>
       <p class="muted" style="margin-bottom:20px">Nhập email đã đăng ký để nhận liên kết đặt lại mật khẩu có hiệu lực trong 30 phút.</p>
       ${S.forgotNotice ? `<div class="auth-notice info" role="status">
         <div>${esc(S.forgotNotice)}${esc(devHint)}</div>
         <div style="margin-top:10px">
-          <button type="button" class="auth-inline-link" data-action="auth-mode" data-value="reset">Đã có mã xác nhận? Nhập mật khẩu mới →</button>
+          <button type="button" class="auth-inline-link" data-action="auth-mode" data-value="reset">Đã có mã xác nhận? Nhập mật khẩu mới</button>
         </div>
       </div>` : ""}
       <form id="forgot-password-form">
         <div class="field"><label for="forgot-email">Email đã đăng ký</label><input id="forgot-email" type="email" name="email" required autocomplete="email" placeholder="ban@example.com"></div>
-        <button class="btn btn-primary full" style="margin-top:14px" type="submit">Gửi yêu cầu đặt lại mật khẩu →</button>
+        <button class="btn btn-primary full" style="margin-top:14px" type="submit">Gửi yêu cầu đặt lại mật khẩu</button>
       </form>
       <div class="form-switch" style="margin-top:18px">
         <button type="button" data-action="auth-mode" data-value="reset">Đã có liên kết / mã xác nhận?</button>
@@ -716,12 +715,11 @@ function authRightContent() {
   }
 
   if (S.loginMode === "reset") {
-    return `<div class="eyebrow" style="color:var(--brand);margin-bottom:6px">XÁC NHẬN MẬT KHẨU MỚI</div>
-      <h2>Đặt lại mật khẩu mới</h2>
+    return `<h2>Đặt lại mật khẩu mới</h2>
       <p class="muted" style="margin-bottom:20px">Nhập mật khẩu mới đủ mạnh và xác nhận lại để hoàn tất đặt lại mật khẩu.</p>
       ${S.resetStatusMessage ? `<div class="auth-notice ${S.resetStatusError ? "warn" : "info"}" role="status">
         <div>${esc(S.resetStatusMessage)}</div>
-        ${S.resetStatusError ? `<div style="margin-top:8px"><button type="button" class="auth-inline-link" data-action="auth-mode" data-value="forgot">Yêu cầu liên kết mới →</button></div>` : ""}
+        ${S.resetStatusError ? `<div style="margin-top:8px"><button type="button" class="auth-inline-link" data-action="auth-mode" data-value="forgot">Yêu cầu liên kết mới</button></div>` : ""}
       </div>` : ""}
       <form id="reset-password-form">
         ${S.resetToken && !S.resetStatusError
@@ -740,7 +738,7 @@ function authRightContent() {
           <input id="reset-confirm-password" type="password" name="confirm_password" minlength="10" maxlength="150" required autocomplete="new-password" placeholder="Nhập lại mật khẩu mới giống ở trên">
           <div id="reset-match-hint" class="auth-match-hint" aria-live="polite"></div>
         </div>
-        <button class="btn btn-primary full" style="margin-top:14px" type="submit">Xác nhận đặt lại mật khẩu →</button>
+        <button class="btn btn-primary full" style="margin-top:14px" type="submit">Xác nhận đặt lại mật khẩu</button>
       </form>
       <div class="form-switch" style="margin-top:18px">
         <button type="button" data-action="auth-mode" data-value="forgot">Gửi lại liên kết khác</button>
@@ -751,9 +749,8 @@ function authRightContent() {
   }
 
   const reg = S.loginMode === "register";
-  return `<div class="eyebrow" style="color:var(--brand);margin-bottom:6px">CHÀO MỪNG ĐẾN ROOMMATEMATCH</div>
-    <h2>${reg ? "Tạo tài khoản" : "Đăng nhập"}</h2>
-    <p class="muted" style="margin-bottom:20px">${reg ? "Tạo hồ sơ để tìm bạn ở ghép phù hợp với lịch sinh hoạt và ngân sách của bạn." : "Mừng bạn trở lại! Tiếp tục hành trình tìm đúng bạn cùng phòng."}</p>
+  return `<h2>${reg ? "Tạo tài khoản" : "Đăng nhập"}</h2>
+    <p class="muted" style="margin-bottom:20px">${reg ? "Tạo hồ sơ để tìm bạn ở ghép phù hợp với lịch sinh hoạt và ngân sách của bạn." : "Mừng bạn trở lại. Tiếp tục hành trình tìm đúng bạn cùng phòng."}</p>
     ${!reg && S.authNotice ? `<div class="auth-notice success" role="status">${esc(S.authNotice)}</div>` : ""}
     <form id="auth-form">
       ${reg ? `<div class="field"><label for="auth-name">Họ và tên hiển thị</label><input id="auth-name" name="name" required minlength="2" maxlength="60" placeholder="Nguyễn Minh Anh" autocomplete="name"></div>` : ""}
@@ -772,7 +769,7 @@ function authRightContent() {
       </div>
       <div class="field"><label>Mã giới thiệu (không bắt buộc)</label><input name="referral" placeholder="RMXXXXXXXX" maxlength="20"></div>
       <label class="consent-check-label" style="margin:10px 0 4px"><input type="checkbox" name="adult" required><span>Tôi xác nhận mình từ 18 tuổi trở lên</span></label>` : ""}
-      <button class="btn btn-primary full" style="margin-top:14px" type="submit">${reg ? "Tạo tài khoản và bắt đầu" : "Đăng nhập"} →</button>
+      <button class="btn btn-primary full" style="margin-top:14px" type="submit">${reg ? "Tạo tài khoản và bắt đầu" : "Đăng nhập"}</button>
       ${S.googleEnabled ? `<div class="auth-divider"><span>hoặc</span></div>${button("auth-google", "Tiếp tục với Google", "btn btn-outline full google-action")}` : ""}
     </form>
     <div class="form-switch" style="margin-top:18px"><a href="/?tin=all" data-page="listings" style="color:var(--brand);font-weight:650">Tìm trọ &amp; Ở ghép</a> · <a href="/?pass-do=all" data-page="pass-market" style="color:var(--brand);font-weight:650">Chợ Pass đồ</a></div>
@@ -788,8 +785,7 @@ function auth() {
         <span>Roommate<span style="color:#7ef3ca">Match</span></span>
       </a>
       <div style="margin:36px 0">
-        <div class="eyebrow" style="color:#a7f3d0;margin-bottom:10px">CÙNG NHÀ · ĐÚNG NHỊP SỐNG</div>
-        <h1>Tìm đúng người.<br><em>Ở cùng an tâm.</em></h1>
+        <h1>Tìm đúng người.<br>Ở cùng an tâm.</h1>
         <p style="margin-top:16px;color:#d2ebe2">Sàng lọc bạn ở ghép theo nhịp sinh hoạt, ngân sách và ranh giới hai chiều. Trò chuyện rõ ràng trước khi dọn vào sống chung.</p>
         <div class="auth-pillars">
           <div class="auth-pillar">${svg(svgPaths.checkCircle, 16)}<span>Tương thích thói quen 2 chiều</span></div>
@@ -916,19 +912,19 @@ function homePage() {
   ].filter(Boolean);
 
   let subtitle = results
-    ? `Hồ sơ của bạn đang hiển thị. Có ${results.total} người đạt ngưỡng sàng lọc hai chiều để bạn xem.`
-    : "Hồ sơ của bạn đang mở. Khám phá người hợp nhịp sống để kết nối trước khi thuê phòng.";
-  let primaryCta = button("go-discover", `Khám phá hồ sơ ${svg(svgPaths.arrowRight, 15)}`, "btn btn-primary");
-  let secondaryCta = button("go-profile", "Cập nhật hồ sơ", "btn btn-outline");
+    ? `Hồ sơ đang bật hiển thị · Có ${results.total} bạn hợp nhịp sinh hoạt để bạn xem trước.`
+    : "Hồ sơ đang bật hiển thị · Khám phá người hợp nếp sống trước khi đặt cọc phòng.";
+  let primaryCta = button("go-discover", "Khám phá hồ sơ", "btn btn-primary");
+  let secondaryCta = button("go-profile", "Chỉnh hồ sơ", "btn btn-outline");
 
   if (!profile.profile_complete) {
-    subtitle = "Điền nhanh nếp sinh hoạt và mức chi trả để hệ thống lọc ra những bạn hợp nhịp nhất.";
-    primaryCta = button("go-profile", `Thiết lập hồ sơ ${svg(svgPaths.arrowRight, 15)}`, "btn btn-primary");
+    subtitle = "Điền nhanh nếp sinh hoạt và ngân sách để hệ thống lọc ra những bạn hợp nhịp nhất.";
+    primaryCta = button("go-profile", "Thiết lập hồ sơ", "btn btn-primary");
     secondaryCta = button("go-discover", "Xem danh sách", "btn btn-outline");
   } else if (!profile.active || expired) {
     subtitle = !profile.active
-      ? "Hồ sơ của bạn hiện đang tạm ẩn khỏi danh sách tìm kiếm. Bấm bật lại ngay để mọi người tìm thấy bạn."
-      : "Hồ sơ tạm ẩn sau 72 giờ chưa xác nhận. Bấm xác nhận để hiển thị trở lại ngay.";
+      ? "Hồ sơ đang tạm ẩn khỏi danh sách tìm kiếm. Bật lại để mọi người nhìn thấy bạn."
+      : "Hồ sơ tạm ẩn sau 72 giờ chưa xác nhận. Xác nhận lại để hiển thị trở lại ngay.";
     primaryCta = button(
       "renew",
       `${svg(svgPaths.check, 15)} ${!profile.active ? "Bật lại hồ sơ ngay" : "Xác nhận vẫn đang tìm"}`,
@@ -936,8 +932,8 @@ function homePage() {
     );
     secondaryCta = button("go-discover", "Khám phá hồ sơ", "btn btn-outline");
   } else if (activeCount > 0) {
-    subtitle = `Bạn có ${activityParts.join(" · ")} đang chờ phản hồi.`;
-    primaryCta = button("go-activity", `Xem hoạt động ${svg(svgPaths.arrowRight, 15)}`, "btn btn-primary");
+    subtitle = `Bạn có ${activityParts.join(", ")} đang chờ phản hồi.`;
+    primaryCta = button("go-activity", "Mở hộp thư", "btn btn-primary");
     secondaryCta = button("go-discover", "Khám phá hồ sơ", "btn btn-outline");
   }
 
@@ -945,73 +941,71 @@ function homePage() {
   const featuredListing = S.homeListings?.[0] ?? null;
 
   const statusCardHtml = !profile.profile_complete
-    ? `<article class="dash-tile dash-tile-accent">
+    ? `<article class="dash-tile">
         <div class="bento-tile-head">
-          <span class="dash-tile-kicker">TÌNH TRẠNG TÌM BẠN</span>
-          <span class="dash-status-pill warn">Chưa hoàn tất</span>
+          <span class="dash-tile-label">Trạng thái hồ sơ</span>
+          <span class="status-badge warn">Chưa hoàn tất</span>
         </div>
         <div class="dash-status-body">
           <h3>Cần hoàn thiện hồ sơ</h3>
           <p>Điền thói quen sinh hoạt khoảng 2 phút để hệ thống chấm điểm hai chiều.</p>
         </div>
-        <div class="dash-tile-foot">${button("go-profile", `Thiết lập ngay ${svg(svgPaths.arrowRight, 14)}`, "btn btn-hero-light full")}</div>
+        <div class="dash-tile-foot">${button("go-profile", "Thiết lập hồ sơ", "btn btn-primary btn-sm full")}</div>
       </article>`
     : !profile.active || expired
-      ? `<article class="dash-tile dash-tile-accent">
+      ? `<article class="dash-tile is-attention">
           <div class="bento-tile-head">
-            <span class="dash-tile-kicker">TÌNH TRẠNG TÌM BẠN</span>
-            <span class="dash-status-pill warn">Đang tạm ẩn</span>
+            <span class="dash-tile-label">Trạng thái hồ sơ</span>
+            <span class="status-badge warn">Đang tạm ẩn</span>
           </div>
           <div class="dash-status-body">
             <h3>${!profile.active ? "Hồ sơ đang tạm ẩn" : "Hồ sơ tự ẩn sau 72 giờ"}</h3>
-            <p>${!profile.active ? "Bật hiển thị lại để xuất hiện trong gợi ý của những người phù hợp." : "Xác nhận lại để xuất hiện trở lại trong gợi ý của những người phù hợp."}</p>
+            <p>${!profile.active ? "Bật hiển thị để xuất hiện lại trong gợi ý của những người hợp nếp sống." : "Xác nhận lại để xuất hiện trở lại trong gợi ý của những người hợp nếp sống."}</p>
           </div>
-          <div class="dash-tile-foot">${button("renew", `${svg(svgPaths.check, 14)} ${!profile.active ? "Bật hiển thị ngay" : "Vẫn đang tìm"}`, "btn btn-hero-light full")}</div>
+          <div class="dash-tile-foot">${button("renew", `${svg(svgPaths.check, 14)} ${!profile.active ? "Bật hiển thị ngay" : "Xác nhận vẫn đang tìm"}`, "btn btn-primary btn-sm full")}</div>
         </article>`
-      : `<article class="dash-tile dash-tile-accent">
+      : `<article class="dash-tile">
           <div class="bento-tile-head">
-            <span class="dash-tile-kicker">TÌNH TRẠNG TÌM BẠN</span>
-            <span class="dash-status-pill ok"><span class="live-dot"></span>Đang bật</span>
+            <span class="dash-tile-label">Trạng thái hồ sơ</span>
+            <span class="status-badge ok"><span class="live-dot"></span>Đang bật</span>
           </div>
           <div class="dash-status-body">
             <h3>${results ? `${results.total} hồ sơ phù hợp` : "Đề xuất đang mở"}</h3>
             <p>Đang hiển thị cho người khớp thói quen. Làm mới định kỳ mỗi 72 giờ.</p>
           </div>
-          <div class="dash-tile-foot">${button("renew", `${svg(svgPaths.check, 14)} Xác nhận vẫn đang tìm`, "btn btn-hero-light full")}</div>
+          <div class="dash-tile-foot">${button("renew", `${svg(svgPaths.check, 14)} Làm mới hiển thị`, "btn btn-outline btn-sm full")}</div>
         </article>`;
 
   const savedCount = results?.profiles.filter((x) => x.saved).length ?? 0;
   const highlightCardHtml = featuredListing
     ? `<article class="dash-tile">
         <div class="bento-tile-head">
-          <span class="eyebrow">TIN Ở GHÉP MỚI</span>
-          <span class="chip ${featuredListing.kind === "has-room" ? "accepted" : ""}">${listingKinds[featuredListing.kind]}</span>
+          <span class="dash-tile-label">Tin ở ghép mới</span>
+          <span class="status-badge ok">${listingKinds[featuredListing.kind]}</span>
         </div>
-        <div class="bento-listing-box">
+        <div class="bento-listing-plain">
           <div class="bento-listing-area">${esc(featuredListing.area)} · Cần ${featuredListing.slots} bạn</div>
           <strong class="bento-listing-title">${esc(featuredListing.title)}</strong>
           <div class="bento-listing-price"><b>${money(featuredListing.price)}</b><span>/tháng</span></div>
         </div>
         <div class="dash-tile-foot">
-          <a class="btn btn-outline btn-sm full" href="${listingLink(featuredListing.id)}" data-action="view-listing" data-id="${esc(featuredListing.id)}">Xem chi tiết tin ${svg(svgPaths.arrowRight, 14)}</a>
+          <a class="btn btn-outline btn-sm full" href="${listingLink(featuredListing.id)}" data-action="view-listing" data-id="${esc(featuredListing.id)}">Xem chi tiết tin</a>
         </div>
       </article>`
     : `<article class="dash-tile">
         <div class="bento-tile-head">
-          <span class="eyebrow">THEO DÕI &amp; KHÁM PHÁ</span>
-          <span class="chip">${savedCount} đã lưu</span>
+          <span class="dash-tile-label">Hồ sơ quan tâm</span>
+          <span class="status-badge">${savedCount} đã lưu</span>
         </div>
-        <div class="bento-listing-box">
-          <div class="bento-listing-area">Chủ động chọn bạn cùng phòng</div>
-          <strong class="bento-listing-title">${savedCount ? `Bạn đang lưu ${savedCount} hồ sơ phù hợp` : "Khám phá bộ lọc chi tiết"}</strong>
-          <p class="fsmall muted" style="margin:4px 0 0">Lọc theo khu vực, ngân sách và xem giải thích khớp thói quen từng mục.</p>
+        <div class="bento-listing-plain">
+          <strong class="bento-listing-title">${savedCount ? `Bạn đang lưu ${savedCount} hồ sơ phù hợp` : "Lọc theo khu vực & nếp sống"}</strong>
+          <p class="fsmall muted" style="margin:4px 0 0">Xem giải thích từng tiêu chí khớp thói quen trước khi nhắn tin.</p>
         </div>
-        <div class="dash-tile-foot">${button(savedCount ? "go-saved-nav" : "go-discover", `${savedCount ? "Mở hồ sơ đã lưu" : "Mở trang Khám phá"} ${svg(svgPaths.arrowRight, 14)}`, "btn btn-outline btn-sm full", savedCount ? 'data-page="saved"' : "")}</div>
+        <div class="dash-tile-foot">${button(savedCount ? "go-saved-nav" : "go-discover", savedCount ? "Mở hồ sơ đã lưu" : "Mở trang Tìm bạn", "btn btn-outline btn-sm full", savedCount ? 'data-page="saved"' : "")}</div>
       </article>`;
 
   return `<section class="dash-header">
       <div class="dash-header-copy">
-        <div class="eyebrow">TỔNG QUAN</div>
         <h1 class="dash-title">Chào ${esc(cleanName)}</h1>
         <p class="dash-subtitle">${esc(subtitle)}</p>
       </div>
@@ -1021,27 +1015,27 @@ function homePage() {
       ${statusCardHtml}
       <article class="dash-tile bento-activity">
         <div class="bento-tile-head">
-          <span class="eyebrow">NHỊP KẾT NỐI</span>
-          <button type="button" class="mini-action" data-action="go-activity">Hộp thư ${svg(svgPaths.arrowRight, 13)}</button>
+          <span class="dash-tile-label">Kết nối &amp; Lượt mời</span>
+          <button type="button" class="mini-action" data-action="go-activity">Mở hộp thư</button>
         </div>
         <div class="bento-kpi-trio">
           <button type="button" class="bento-kpi" data-page="inbox"><strong>${incoming}</strong><span>Lời mời</span></button>
           <button type="button" class="bento-kpi" data-page="inbox"><strong>${unread}</strong><span>Chưa đọc</span></button>
           <button type="button" class="bento-kpi" data-page="inbox"><strong>${meetings}</strong><span>Lịch hẹn</span></button>
         </div>
-        <div class="bento-quota-box dash-tile-foot${limits.remaining === 0 ? " is-exhausted" : ""}">
+        <div class="bento-quota-inline dash-tile-foot${limits.remaining === 0 ? " is-exhausted" : ""}">
           <div class="bento-quota-head">
-            <span>Lượt kết nối còn lại</span>
-            <span class="bento-quota-meta"><strong>${limits.remaining}/${limits.limit} lượt</strong><span class="quota-pill ${limits.remaining === 0 ? "warn" : "ok"}">${limits.remaining === 0 ? "Hết lượt" : "Sẵn sàng"}</span></span>
+            <span>Lượt gửi lời mời</span>
+            <strong class="tabular">${limits.remaining}/${limits.limit} lượt</strong>
           </div>
           <div class="mini-meter${limits.remaining === 0 ? " is-empty" : ""}"><span style="width:${quotaPct}%"></span></div>
-          <div class="bento-quota-note">${limits.remaining === 0 ? `Đã dùng hết lượt mời (${planById(limits.plan).inviteWindowLabel}) · Trò chuyện ở Hộp thư vẫn mở.` : `Bạn còn ${limits.remaining} lượt gửi lời mời mới (${planById(limits.plan).inviteWindowLabel}).`}</div>
+          <div class="bento-quota-note">${limits.remaining === 0 ? `Đã hết lượt mời (${planById(limits.plan).inviteWindowLabel}) · Trò chuyện ở Hộp thư vẫn mở.` : `Còn ${limits.remaining} lượt mời mới (${planById(limits.plan).inviteWindowLabel}).`}</div>
         </div>
       </article>
       ${highlightCardHtml}
     </section>
-    ${profile.profile_complete ? `<div class="sectionline"><div><div class="eyebrow" style="margin-bottom:2px">ĐỀ XUẤT PHÙ HỢP</div><h2 class="editorial-heading">Gợi ý theo hồ sơ của bạn</h2></div>
-      ${button("go-discover", `Xem tất cả ${svg(svgPaths.arrowRight, 15)}`, "mini-action")}</div>
+    ${profile.profile_complete ? `<div class="sectionline"><h2>Gợi ý theo hồ sơ của bạn</h2>
+      ${button("go-discover", "Xem tất cả", "mini-action")}</div>
       ${!results
         ? skeletonCards(4, "home-cards-grid")
         : results.profiles.length
@@ -1201,7 +1195,7 @@ function listingsPage() {
             <span class="muted">Dự kiến gồm phí: <b style="color:var(--forest)">${money(est)}/tháng</b></span>
             ${missingCount ? `<span class="chip tag-warning">Còn ${missingCount} mục cần hỏi</span>` : `<span class="chip accepted">Đủ thông tin phí</span>`}
           </div>
-          <a class="btn btn-outline btn-sm" href="${listingLink(item.id)}" data-action="view-listing" data-id="${esc(item.id)}">Xem chi tiết ${svg(svgPaths.arrowRight, 14)}</a>
+          <a class="btn btn-outline btn-sm" href="${listingLink(item.id)}" data-action="view-listing" data-id="${esc(item.id)}">Xem chi tiết</a>
         </article>`;
       }).join("")}</div>` : dataEmpty(svg(svgPaths.home, 24), "Chưa có tin phù hợp", "Thử chọn phân loại khác hoặc nới mức giá tối đa.")}
     ${results && !S.listingLoading && !S.listingError && (filters.offset || results.has_more) ? `<div class="connection-actions listing-pagination">
@@ -1389,7 +1383,7 @@ function passMarketPage() {
           <p class="pass-desc-snippet">${esc(item.description)}</p>
           <div class="pass-card-foot">
             <span class="fsmall muted">${ago(item.updated)}</span>
-            <a class="btn btn-outline btn-sm" href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}">Xem &amp; Hỏi mua ${svg(svgPaths.arrowRight, 13)}</a>
+            <a class="btn btn-outline btn-sm" href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}">Xem &amp; Hỏi mua</a>
           </div>
         </article>`;
       }).join("")}</div>` : dataEmpty(svg(svgPaths.passBag, 26), "Chưa có món đồ phù hợp", "Thử bỏ bớt bộ lọc hoặc đăng món đồ bạn muốn pass lại.", button("manage-pass", "Đăng đồ pass"))}
@@ -1909,7 +1903,7 @@ function personCard(p: Match) {
   const m = p.match;
   const selected = S.compareIds.has(p.id);
   const compare = S.page === "discover" || S.page === "saved"
-    ? button("toggle-comparison", selected ? "✓ Đã chọn" : "So sánh", "btn btn-outline btn-sm",
+    ? button("toggle-comparison", selected ? "✓ Đã chọn" : "So sánh", "btn btn-ghost btn-sm",
         `data-id="${esc(p.id)}" aria-pressed="${selected}" aria-label="${selected ? "Bỏ chọn" : "So sánh"} ${esc(p.name)}"`)
     : "";
   const noQuota = S.me.limits.remaining <= 0;
@@ -1921,31 +1915,51 @@ function personCard(p: Match) {
         `data-id="${p.id}" ${noQuota ? 'disabled title="Bạn đã sử dụng hết lượt kết nối hiện có"' : ""}`,
       )
     : `<span class="chip declined person-ineligible-chip">Chưa phù hợp</span>`;
+  const ls = p.lifestyle;
+  const lsTone = !ls?.compared
+    ? "neutral"
+    : ls.aligned === ls.compared
+      ? "good"
+      : ls.aligned === 0
+        ? "warn"
+        : "mixed";
+  const lsIcon =
+    lsTone === "good"
+      ? svg(svgPaths.checkCircle, 12)
+      : lsTone === "warn"
+        ? svg(svgPaths.alert, 12)
+        : svg(svgPaths.info, 12);
+  const moveHtml =
+    p.move_days === 0
+      ? '<span class="person-fact-live"><span class="live-dot"></span>Chuyển ngay</span>'
+      : `<span>Chuyển sau ${p.move_days} ngày</span>`;
+  const budgetShort = `${(p.budget_min / 1000).toFixed(p.budget_min % 1000 === 0 ? 0 : 1)}–${(p.budget_max / 1000).toFixed(p.budget_max % 1000 === 0 ? 0 : 1)} tr/tháng`;
   return `<article class="person-card">
     <div class="person-topline">
       ${avatar(p.name, Number(p.age) % 2 === 0 ? "blue" : "pink")}
       <div class="person-title">
-        <div class="person-name-row"><b>${esc(p.name)}</b>${p.student_verified ? `<span class="verified-tick" title="Đã xác minh sinh viên">${svg(svgPaths.checkCircle, 15)}</span>` : ""}</div>
+        <div class="person-name-row"><b>${formatPersonName(p.name)}</b>${p.student_verified ? `<span class="verified-tick" title="Đã xác minh sinh viên">${svg(svgPaths.checkCircle, 15)}</span>` : ""}</div>
         <small>${esc(p.school || "Thành viên")} · ${esc(p.area)} · ${p.age} tuổi</small>
       </div>
-      ${scoreRingSvg(m.score)}
+      ${scoreRingSvg(m.score, p.id)}
     </div>
     <div class="mutual-fit-strip">
-      <div class="mutual-fit-item"><div class="mutual-fit-label"><span>Bạn hợp họ</span><strong>${m.you_accept}%</strong></div><div class="mini-meter"><span style="width:${m.you_accept}%"></span></div></div>
-      <div class="mutual-fit-item"><div class="mutual-fit-label"><span>Họ hợp bạn</span><strong>${m.other_accept}%</strong></div><div class="mini-meter"><span style="width:${m.other_accept}%"></span></div></div>
+      <div class="mutual-fit-item" title="Mức độ thói quen của họ nằm trong ranh giới bạn chấp nhận"><div class="mutual-fit-label"><span>Họ hợp bạn</span><strong>${m.you_accept}%</strong></div><div class="mini-meter"><span style="width:${m.you_accept}%"></span></div></div>
+      <div class="mutual-fit-item" title="Mức độ thói quen của bạn nằm trong ranh giới họ chấp nhận"><div class="mutual-fit-label"><span>Bạn hợp họ</span><strong>${m.other_accept}%</strong></div><div class="mini-meter"><span style="width:${m.other_accept}%"></span></div></div>
     </div>
-    <div class="tagrow">
-      <span class="tiny-tag">${money(p.budget_min * 1000)}–${money(p.budget_max * 1000)}</span>
-      ${p.move_days === 0
-        ? '<span class="tiny-tag live-move"><span class="live-dot"></span>Chuyển ngay</span>'
-        : `<span class="tiny-tag">Chuyển sau ${p.move_days} ngày</span>`}
-      ${p.hometown ? `<span class="tiny-tag">Quê: ${esc(p.hometown)}</span>` : ""}
-      <span class="tiny-tag lifestyle-pill${p.lifestyle?.compared ? "" : " neutral"}">${p.lifestyle?.compared ? svg(svgPaths.checkCircle, 12) : svg(svgPaths.info, 12)} ${esc(lifestyleSummary(p))}</span>
+    <div class="person-meta-row">
+      <span class="person-fact-budget" title="${money(p.budget_min * 1000)}–${money(p.budget_max * 1000)}/tháng">${budgetShort}</span>
+      <span class="meta-sep" aria-hidden="true">·</span>
+      ${moveHtml}
+      ${p.hometown ? `<span class="meta-sep" aria-hidden="true">·</span><span>Quê ${esc(p.hometown)}</span>` : ""}
+    </div>
+    <div class="person-lifestyle-row">
+      <span class="lifestyle-pill is-${lsTone}">${lsIcon} ${esc(lifestyleSummary(p))}</span>
     </div>
     <div class="bio">${esc(p.bio || "Người dùng đang tìm bạn ở ghép.")}</div>
-    ${m.eligible ? inlineMatchCue(p) : `<div class="ineligible-reasons">Vì: ${esc(m.reasons.join(" · "))}</div>`}
+    ${m.eligible ? inlineMatchCue(p) : `<div class="ineligible-reasons">Chưa khớp: ${esc(m.reasons.join(" · "))}</div>`}
     <div class="person-actions">
-      <div class="person-actions-secondary">${compare}${button("view-person", "Chi tiết", "btn btn-outline btn-sm", `data-id="${p.id}"`)}${saveProfileButton(p)}<button type="button" class="card-menu-btn" data-action="block-user" data-id="${p.id}" title="Chặn hoặc báo cáo" aria-label="Chặn hoặc báo cáo">${svg(svgPaths.more, 16)}</button></div>
+      <div class="person-actions-secondary">${compare}${button("view-person", "Chi tiết", "btn btn-ghost btn-sm", `data-id="${p.id}"`)}${button(p.saved ? "unsave-profile" : "save-profile", `${svg(p.saved ? svgPaths.bookmarkFilled : svgPaths.bookmark, 14)} ${p.saved ? "Đã lưu" : "Lưu"}`, `btn btn-ghost btn-sm ${p.saved ? "is-saved" : ""}`, `data-id="${esc(p.id)}"`)}<button type="button" class="card-menu-btn" data-action="block-user" data-id="${p.id}" title="Chặn hoặc báo cáo" aria-label="Chặn hoặc báo cáo">${svg(svgPaths.more, 16)}</button></div>
       <div class="person-actions-primary">${primaryAction}</div>
     </div>
   </article>`;
@@ -3893,9 +3907,8 @@ function dialogMarkup() {
           <div class="drawer-person-head">
             ${avatar(p.name, Number(p.age) % 2 === 0 ? "blue" : "pink")}
             <div class="drawer-title-wrap">
-              <div class="eyebrow">HỒ SƠ Ở GHÉP${p.student_verified ? " · SINH VIÊN ĐÃ XÁC MINH" : ""}</div>
-              <h2 id="drawer-person-title">${esc(p.name)}${p.student_verified ? ` <span class="verified-tick" title="Đã xác minh sinh viên">${svg(svgPaths.checkCircle, 15)}</span>` : ""} · ${m.score}/100</h2>
-              <p class="muted fsmall" style="margin:0">${esc(p.school || "Thành viên")} · ${esc(p.area)} · ${p.age} tuổi${p.hometown ? ` · Quê: ${esc(p.hometown)}` : ""}</p>
+              <h2 id="drawer-person-title">${formatPersonName(p.name)}${p.student_verified ? ` <span class="verified-tick" title="Đã xác minh sinh viên">${svg(svgPaths.checkCircle, 15)}</span>` : ""} <span class="drawer-score-tag">${m.score}/100</span></h2>
+              <p class="muted fsmall" style="margin:2px 0 0">${esc(p.school || "Thành viên")} · ${esc(p.area)} · ${p.age} tuổi${p.hometown ? ` · Quê ${esc(p.hometown)}` : ""}</p>
             </div>
           </div>
           ${close}
@@ -3911,8 +3924,8 @@ function dialogMarkup() {
             </div>
           </div>
           <div class="detail-grid">
-            <div class="score-tile"><small>Bạn chấp nhận thói quen họ</small><strong>${m.you_accept}%</strong><div class="meter"><span style="width:${m.you_accept}%"></span></div></div>
-            <div class="score-tile"><small>Họ chấp nhận thói quen bạn</small><strong>${m.other_accept}%</strong><div class="meter"><span style="width:${m.other_accept}%"></span></div></div>
+            <div class="score-tile"><small>Họ hợp bạn · Bạn chấp nhận thói quen họ</small><strong>${m.you_accept}%</strong><div class="meter"><span style="width:${m.you_accept}%"></span></div></div>
+            <div class="score-tile"><small>Bạn hợp họ · Họ chấp nhận thói quen bạn</small><strong>${m.other_accept}%</strong><div class="meter"><span style="width:${m.other_accept}%"></span></div></div>
           </div>
           ${scoreBreakdown(m)}
           <section>

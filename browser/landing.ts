@@ -390,15 +390,10 @@ function brandMarkup(isLink = false): string {
 }
 
 function miniScoreRing(score: number): string {
-  const r = 19;
-  const c = 2 * Math.PI * r;
-  const offset = c * (1 - score / 100);
-  return `<div class="score-ring high lp-mini-ring" aria-label="Điểm phù hợp ${score} trên 100">
-    <svg viewBox="0 0 48 48" width="48" height="48" aria-hidden="true">
-      <circle class="score-ring-track" cx="24" cy="24" r="${r}"></circle>
-      <circle class="score-ring-fill" cx="24" cy="24" r="${r}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"></circle>
-    </svg>
-    <div class="score-ring-val"><strong>${score}</strong><span>điểm</span></div>
+  const tier = score >= 84 ? "high" : score >= 70 ? "mid" : "low";
+  return `<div class="score-pill ${tier}" aria-label="Điểm phù hợp ${score} trên 100">
+    <span class="score-pill-num"><strong>${score}</strong><small>/100</small></span>
+    <span class="score-pill-sub">Tổng điểm</span>
   </div>`;
 }
 
@@ -439,8 +434,8 @@ export function renderTryResults(): string {
           <span>Cần trao đổi: <b>${esc(p.discussTopic)}</b></span>
         </div>
         <div class="lp-sample-foot">
-          <span class="lp-sample-fit">Hai chiều: bạn hợp họ ${p.youAccept}% · họ hợp bạn ${p.otherAccept}%</span>
-          <a href="/?register=1" class="lp-sample-link" data-action="go-auth" data-mode="register">Tạo hồ sơ để kết nối ${ico(ARROW_SVG, 14)}</a>
+          <span class="lp-sample-fit">Hai chiều: họ hợp bạn ${p.youAccept}% · bạn hợp họ ${p.otherAccept}%</span>
+          <a href="/?register=1" class="lp-sample-link" data-action="go-auth" data-mode="register">Tạo hồ sơ để kết nối</a>
         </div>
       </article>`,
     )
@@ -480,13 +475,16 @@ export function renderJourneyScreen(step: 0 | 1 | 2): string {
           ${miniScoreRing(linh.score)}
         </div>
         <div class="mutual-fit-strip">
-          <div class="mutual-fit-item"><div class="mutual-fit-label"><span>Bạn hợp họ</span><strong>${linh.youAccept}%</strong></div><div class="mini-meter"><span style="width:${linh.youAccept}%"></span></div></div>
-          <div class="mutual-fit-item"><div class="mutual-fit-label"><span>Họ hợp bạn</span><strong>${linh.otherAccept}%</strong></div><div class="mini-meter"><span style="width:${linh.otherAccept}%"></span></div></div>
+          <div class="mutual-fit-item"><div class="mutual-fit-label"><span>Họ hợp bạn</span><strong>${linh.youAccept}%</strong></div><div class="mini-meter"><span style="width:${linh.youAccept}%"></span></div></div>
+          <div class="mutual-fit-item"><div class="mutual-fit-label"><span>Bạn hợp họ</span><strong>${linh.otherAccept}%</strong></div><div class="mini-meter"><span style="width:${linh.otherAccept}%"></span></div></div>
         </div>
-        <div class="tagrow">
-          <span class="tiny-tag">${fmtMoneyK(linh.budgetMin)}–${fmtMoneyK(linh.budgetMax)}</span>
-          <span class="tiny-tag">${esc(linh.moveText)}</span>
-          <span class="tiny-tag lifestyle-pill">${ico(CHECK_CIRCLE_SVG, 12)} ${esc(linh.lifestyleText)}</span>
+        <div class="person-meta-row">
+          <span class="person-fact-budget">${(linh.budgetMin / 1000).toFixed(1)}–${(linh.budgetMax / 1000).toFixed(1)} tr/tháng</span>
+          <span class="meta-sep" aria-hidden="true">·</span>
+          <span>${esc(linh.moveText)}</span>
+        </div>
+        <div class="person-lifestyle-row">
+          <span class="lifestyle-pill is-good">${ico(CHECK_CIRCLE_SVG, 12)} ${esc(linh.lifestyleText)}</span>
         </div>
         <div class="bio">${esc(linh.bio)}</div>
         <div class="person-actions lp-ui-person-actions">
@@ -708,9 +706,8 @@ export function renderLandingPage(): string {
       <section class="lp-hero">
         <div class="lp-container lp-hero-grid">
           <div class="lp-hero-copy">
-            <p class="lp-kicker">Hà Đông · Thanh Xuân · Cầu Giấy</p>
             <h1>Ở ghép đỡ lệch pha,<br>tìm phòng khỏi mù mờ.</h1>
-            <p class="lp-hero-lead">So kỹ giờ ngủ, điều hòa, dọn dẹp và ranh giới hai chiều trước khi đặt cọc. Kèm bảng tin tìm trọ rõ điện nước và chợ pass đồ sinh viên quanh khu bạn ở.</p>
+            <p class="lp-hero-lead">So kỹ giờ ngủ, điều hòa, dọn dẹp và ranh giới hai chiều tại Hà Đông, Thanh Xuân, Cầu Giấy. Kèm bảng tin tìm trọ rõ điện nước và chợ pass đồ sinh viên quanh khu bạn ở.</p>
             <form id="lp-quick-search" class="lp-quick-search" aria-label="Tìm nhanh phòng trọ, đồ pass hoặc bạn ở ghép">
               <div class="lp-qs-tabs" role="tablist">
                 <button type="button" class="lp-qs-tab is-active" data-action="lp-qs-scope" data-scope="listings">Tìm phòng trọ</button>
@@ -723,8 +720,8 @@ export function renderLandingPage(): string {
               </div>
             </form>
             <div class="lp-hero-ctas">
-              <a href="/?register=1" class="btn btn-outline lp-cta-sub" data-action="go-auth" data-mode="register">Tạo hồ sơ tìm bạn ${ico(ARROW_SVG, 15)}</a>
-              <a href="/?tin=all" class="btn btn-ghost lp-cta-sub" data-page="listings">Xem tất cả tin phòng →</a>
+              <a href="/?register=1" class="btn btn-outline lp-cta-sub" data-action="go-auth" data-mode="register">Tạo hồ sơ tìm bạn</a>
+              <a href="/?tin=all" class="btn btn-ghost lp-cta-sub" data-page="listings">Xem tất cả tin phòng</a>
             </div>
           </div>
 
@@ -793,22 +790,19 @@ export function renderLandingPage(): string {
           </div>
           <div class="lp-eco-grid">
             <article class="lp-eco-card">
-              <span class="lp-eco-num">01</span>
               <h3>Ghép bạn hai chiều &amp; Thử sống chung</h3>
               <p>16 tình huống đời thực từ điều hòa mùa nóng, người yêu ghé phòng đến cách nhắc tiền — nói trước khi đặt cọc.</p>
-              <a href="/?register=1" class="lp-sample-link" data-action="go-auth" data-mode="register">Làm hồ sơ 2 phút ${ico(ARROW_SVG, 14)}</a>
+              <a href="/?register=1" class="lp-sample-link" data-action="go-auth" data-mode="register">Làm hồ sơ 2 phút</a>
             </article>
             <article class="lp-eco-card">
-              <span class="lp-eco-num">02</span>
               <h3>Tìm trọ, Ở ghép &amp; Sang nhượng</h3>
               <p>Tách rõ tiền phòng, cọc, giá điện nước, phí dịch vụ và tự đánh dấu những khoản còn thiếu để bạn nhớ hỏi chủ nhà.</p>
-              <a href="/?tin=all" class="lp-sample-link" data-page="listings">Xem bảng tin phòng ${ico(ARROW_SVG, 14)}</a>
+              <a href="/?tin=all" class="lp-sample-link" data-page="listings">Xem bảng tin phòng</a>
             </article>
             <article class="lp-eco-card">
-              <span class="lp-eco-num">03</span>
               <h3>Chợ Pass đồ sinh viên quanh khu</h3>
               <p>Nhượng lại bàn học, tủ lạnh mini, quạt, đệm hay đồ tặng miễn phí ngay trong quận — gặp trực tiếp xem đồ, không cọc mù.</p>
-              <a href="/?pass-do=all" class="lp-sample-link" data-page="pass-market">Dạo chợ Pass đồ ${ico(ARROW_SVG, 14)}</a>
+              <a href="/?pass-do=all" class="lp-sample-link" data-page="pass-market">Dạo chợ Pass đồ</a>
             </article>
           </div>
         </div>
