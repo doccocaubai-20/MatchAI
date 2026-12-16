@@ -1,22 +1,22 @@
 /* RoommateMatch — Public Landing Page & Privacy Styles */
 
 .lp-page {
-  --lp-bg: var(--bg, #f6f5f0);
-  --lp-surface: var(--surface, #ffffff);
-  --lp-surface-soft: var(--surface-soft, #faf9f5);
-  --lp-forest: var(--forest, #062e27);
-  --lp-forest-mid: #0a453b;
-  --lp-brand: var(--brand, #0d7a67);
-  --lp-brand-dark: #09594b;
-  --lp-ink: var(--ink, #11211d);
-  --lp-muted: var(--muted, #4b5e58);
-  --lp-line: var(--line, #e0ddd3);
-  --lp-warm: var(--warm, #c58118);
-  --lp-warm-gold: var(--warm-gold, #e9b955);
-  --lp-warm-surface: var(--warm-surface, #fdf7e7);
-  --lp-warm-border: var(--warm-border, #f1dbb0);
-  --lp-radius: 18px;
-  --lp-ease: 210ms cubic-bezier(0.22, 1, 0.36, 1);
+  --lp-bg: var(--bg, #f6f2ea);
+  --lp-surface: var(--surface, #fffefa);
+  --lp-surface-soft: var(--surface-soft, #faf7f1);
+  --lp-forest: var(--forest, #17352d);
+  --lp-forest-mid: #1f4a3f;
+  --lp-brand: var(--brand, #1f5c4e);
+  --lp-brand-dark: #17453a;
+  --lp-ink: var(--text, #1b1a17);
+  --lp-muted: var(--text-muted, #555149);
+  --lp-line: var(--border, #ded7c9);
+  --lp-warm: var(--warm, #a66816);
+  --lp-warm-gold: var(--warm-gold, #dfae50);
+  --lp-warm-surface: var(--warm-surface, #faf3e2);
+  --lp-warm-border: var(--warm-border, #e5d09f);
+  --lp-radius: 14px;
+  --lp-ease: 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 
   min-height: 100vh;
   background: var(--lp-bg);
@@ -66,8 +66,7 @@
   position: sticky;
   top: 0;
   z-index: 40;
-  background: rgba(246, 245, 240, 0.92);
-  backdrop-filter: blur(12px);
+  background: var(--lp-surface);
   border-bottom: 1px solid var(--lp-line);
 }
 
@@ -156,50 +155,40 @@
 .lp-hero {
   position: relative;
   overflow-x: clip;
-  padding: 36px 0 64px;
-  background-color: #f6f5f0;
-  background-image:
-    linear-gradient(
-      98deg,
-      rgba(250, 248, 241, 0.84) 0%,
-      rgba(250, 248, 241, 0.68) 44%,
-      rgba(246, 245, 240, 0.34) 76%,
-      rgba(246, 245, 240, 0.56) 100%
-    ),
-    linear-gradient(
-      180deg,
-      rgba(250, 248, 241, 0.44) 0%,
-      rgba(246, 245, 240, 0.14) 52%,
-      rgba(238, 236, 226, 0.72) 100%
-    ),
-    url("/static/media/bg-morning-apartment.webp");
-  background-size: cover, cover, cover;
-  background-position: center, center, center right;
-  background-repeat: no-repeat;
+  padding: 44px 0 60px;
+  background-color: var(--lp-bg);
+}
+
+.lp-kicker {
+  margin: 0 0 12px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--accent, #b84a27);
+  letter-spacing: 0.01em;
 }
 
 .lp-hero-grid {
   display: grid;
-  grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.14fr);
+  grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
   gap: 40px;
   align-items: center;
 }
 
 .lp-hero-copy h1 {
   margin: 0;
-  font-family: var(--font-display, "Be Vietnam Pro", system-ui, sans-serif);
-  font-size: clamp(2.15rem, 4.1vw, 3.35rem);
-  line-height: 1.2;
-  font-weight: 800;
-  letter-spacing: -0.025em;
+  font-family: var(--font-display, "Lora", Georgia, serif);
+  font-size: clamp(2.1rem, 3.9vw, 3.2rem);
+  line-height: 1.22;
+  font-weight: 600;
+  letter-spacing: -0.02em;
   color: var(--lp-forest);
 }
 
 .lp-hero-lead {
   margin: 18px 0 0;
   max-width: 46ch;
-  font-size: 1.04rem;
-  line-height: 1.65;
+  font-size: 1.02rem;
+  line-height: 1.68;
   color: var(--lp-muted);
 }
 
@@ -208,12 +197,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 
 .lp-cta-main,
 .lp-cta-sub {
-  min-height: 48px;
+  min-height: 46px;
   text-decoration: none;
   display: inline-flex;
   align-items: center;
@@ -226,28 +215,16 @@
   z-index: 1;
 }
 
-.lp-hero-stage::before {
-  content: "";
-  position: absolute;
-  inset: 14px -10px -10px 14px;
-  border-radius: 26px;
-  background: rgba(255, 253, 248, 0.42);
-  backdrop-filter: blur(6px);
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  z-index: -1;
-  pointer-events: none;
-}
-
 .lp-photo-frame {
   position: relative;
   aspect-ratio: 1280 / 714;
-  border-radius: 22px;
+  border-radius: 16px;
   overflow: hidden;
   background-color: #d9dfd6;
   background-size: cover;
   background-position: center;
-  border: 1px solid rgba(17, 33, 29, 0.08);
-  box-shadow: 0 22px 46px rgba(6, 46, 39, 0.12);
+  border: 1px solid var(--lp-line);
+  box-shadow: 0 16px 36px rgba(27, 26, 23, 0.1);
 }
 
 .lp-photo-frame img {
@@ -265,15 +242,14 @@
 
 .lp-hero-card {
   position: absolute;
-  left: 16px;
-  right: 16px;
+  left: 14px;
+  right: 14px;
   bottom: 14px;
-  padding: 11px 16px;
-  border-radius: 15px;
-  background: rgba(255, 253, 248, 0.94);
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  box-shadow: 0 12px 28px rgba(6, 46, 39, 0.16);
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--lp-surface);
+  border: 1px solid var(--lp-line);
+  box-shadow: 0 10px 24px rgba(27, 26, 23, 0.14);
 }
 
 .lp-hero-card-top {
@@ -366,13 +342,71 @@
 
 /* Interactive Filter Strip directly under Hero */
 .lp-try-panel {
-  margin-top: 34px;
+  margin-top: 32px;
   padding: 22px 24px 24px;
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  box-shadow: 0 18px 42px rgba(6, 46, 39, 0.12);
+  border-radius: 16px;
+  background: var(--lp-surface);
+  border: 1px solid var(--lp-line);
+  box-shadow: 0 6px 20px rgba(27, 26, 23, 0.05);
+}
+
+/* ───────── 01B · ECOSYSTEM STRIP ───────── */
+.lp-ecosystem {
+  padding: 64px 0;
+  background: var(--lp-surface);
+  border-top: 1px solid var(--lp-line);
+}
+.lp-eco-head {
+  max-width: 680px;
+}
+.lp-eco-head h2 {
+  font-family: var(--font-display, "Lora", Georgia, serif);
+  font-size: clamp(1.6rem, 2.8vw, 2.2rem);
+  font-weight: 600;
+  line-height: 1.24;
+  margin: 0;
+  color: var(--lp-forest);
+}
+.lp-eco-head p {
+  margin: 10px 0 0;
+  color: var(--lp-muted);
+  font-size: 0.97rem;
+  line-height: 1.65;
+}
+.lp-eco-grid {
+  margin-top: 28px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+.lp-eco-card {
+  padding: 22px;
+  border-radius: 14px;
+  background: var(--lp-surface-soft);
+  border: 1px solid var(--lp-line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lp-eco-num {
+  font-family: var(--font-display, "Lora", Georgia, serif);
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--accent, #b84a27);
+}
+.lp-eco-card h3 {
+  font-family: var(--font-display, "Lora", Georgia, serif);
+  font-size: 1.15rem;
+  font-weight: 600;
+  margin: 0;
+  color: var(--lp-forest);
+}
+.lp-eco-card p {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  color: var(--lp-muted);
+  flex: 1;
 }
 
 .lp-try-controls {
@@ -625,25 +659,14 @@
   color: var(--lp-muted);
 }
 
-/* ───────── 02 · DEEP TEAL COMPARISON ───────── */
+/* ───────── 02 · DEEP PINE COMPARISON ───────── */
 .lp-compare-band {
   position: relative;
   background-color: var(--lp-forest);
-  background-image:
-    linear-gradient(
-      104deg,
-      rgba(5, 34, 29, 0.78) 0%,
-      rgba(6, 46, 39, 0.54) 48%,
-      rgba(5, 34, 29, 0.68) 100%
-    ),
-    url("/static/media/bg-teal-apartment.webp");
-  background-size: cover, cover;
-  background-position: center, center;
-  background-repeat: no-repeat;
-  border-top: 1px solid rgba(126, 243, 202, 0.16);
-  border-bottom: 1px solid rgba(126, 243, 202, 0.16);
-  color: #f6f5f0;
-  padding: 76px 0;
+  border-top: 1px solid rgba(255, 254, 250, 0.08);
+  border-bottom: 1px solid rgba(255, 254, 250, 0.08);
+  color: #f6f2ea;
+  padding: 72px 0;
 }
 
 .lp-compare-head {
@@ -651,12 +674,13 @@
 }
 
 .lp-compare-head h2 {
+  font-family: var(--font-display, "Lora", Georgia, serif);
   margin: 0;
-  font-size: clamp(1.75rem, 3.2vw, 2.45rem);
-  font-weight: 800;
-  line-height: 1.18;
-  letter-spacing: -0.025em;
-  color: #ffffff;
+  font-size: clamp(1.7rem, 3.1vw, 2.35rem);
+  font-weight: 600;
+  line-height: 1.22;
+  letter-spacing: -0.02em;
+  color: #fffefa;
 }
 
 .lp-compare-head p {
@@ -683,11 +707,9 @@
 
 .lp-dark-profile-card {
   padding: 18px 20px;
-  border-radius: 16px;
-  background: rgba(5, 36, 30, 0.74);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(195, 220, 212, 0.24);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+  border-radius: 14px;
+  background: rgba(255, 254, 250, 0.06);
+  border: 1px solid rgba(222, 215, 201, 0.2);
 }
 
 .lp-dark-profile-top {
@@ -858,31 +880,16 @@
 /* ───────── 03 · STICKY PRODUCT JOURNEY ───────── */
 .lp-journey {
   position: relative;
-  padding: 84px 0;
-  background-color: #f6f5f0;
-  background-image:
-    linear-gradient(
-      180deg,
-      rgba(246, 245, 240, 0.74) 0%,
-      rgba(246, 245, 240, 0.46) 52%,
-      rgba(246, 245, 240, 0.74) 100%
-    ),
-    radial-gradient(
-      75% 75% at 28% 34%,
-      rgba(250, 248, 241, 0.68) 0%,
-      rgba(250, 248, 241, 0.26) 100%
-    ),
-    url("/static/media/bg-journey-living.webp");
-  background-size: cover, cover, cover;
-  background-position: center, center, center;
-  background-repeat: no-repeat;
+  padding: 76px 0;
+  background-color: var(--lp-bg);
 }
 
 .lp-section-head h2 {
+  font-family: var(--font-display, "Lora", Georgia, serif);
   margin: 0;
-  font-size: clamp(1.65rem, 3vw, 2.3rem);
-  font-weight: 800;
-  letter-spacing: -0.025em;
+  font-size: clamp(1.6rem, 2.9vw, 2.2rem);
+  font-weight: 600;
+  letter-spacing: -0.02em;
   color: var(--lp-forest);
 }
 
@@ -1237,19 +1244,8 @@
 /* ───────── 04 · AI ASSISTANT DEMO ───────── */
 .lp-assistant-demo {
   position: relative;
-  padding: 76px 0;
-  background-color: #f1efe6;
-  background-image:
-    linear-gradient(
-      100deg,
-      rgba(246, 244, 236, 0.8) 0%,
-      rgba(241, 239, 230, 0.56) 46%,
-      rgba(241, 239, 230, 0.36) 100%
-    ),
-    url("/static/media/bg-daylight-study.webp");
-  background-size: cover, cover;
-  background-position: center, center;
-  background-repeat: no-repeat;
+  padding: 72px 0;
+  background-color: var(--lp-surface);
   border-top: 1px solid var(--lp-line);
   border-bottom: 1px solid var(--lp-line);
 }
@@ -1262,10 +1258,11 @@
 }
 
 .lp-ai-intro h2 {
+  font-family: var(--font-display, "Lora", Georgia, serif);
   margin: 0;
-  font-size: clamp(1.65rem, 2.8vw, 2.2rem);
-  font-weight: 800;
-  letter-spacing: -0.025em;
+  font-size: clamp(1.6rem, 2.7vw, 2.15rem);
+  font-weight: 600;
+  letter-spacing: -0.02em;
   color: var(--lp-forest);
 }
 
@@ -1399,20 +1396,8 @@
 /* ───────── 05 · CLOSING & FAQ & FOOTER ───────── */
 .lp-closing {
   position: relative;
-  padding: 76px 0 64px;
-  background-color: #eae6da;
-  background-image:
-    linear-gradient(
-      180deg,
-      rgba(246, 245, 240, 0.72) 0%,
-      rgba(241, 238, 228, 0.52) 45%,
-      rgba(241, 238, 228, 0.78) 78%,
-      rgba(230, 226, 213, 0.96) 100%
-    ),
-    url("/static/media/bg-golden-terrace.webp");
-  background-size: cover, cover;
-  background-position: center, center;
-  background-repeat: no-repeat;
+  padding: 72px 0 64px;
+  background-color: var(--lp-bg);
 }
 
 .lp-closing-banner {
@@ -1468,13 +1453,14 @@
 }
 
 .lp-closing-overlay h2 {
+  font-family: var(--font-display, "Lora", Georgia, serif);
   margin: 0;
   max-width: 18ch;
-  font-size: clamp(1.7rem, 3.1vw, 2.5rem);
-  font-weight: 800;
+  font-size: clamp(1.7rem, 3.1vw, 2.45rem);
+  font-weight: 600;
   line-height: 1.24;
   letter-spacing: -0.02em;
-  color: #ffffff;
+  color: #fffefa;
 }
 
 .lp-closing-cta {
@@ -1492,9 +1478,10 @@
 }
 
 .lp-faq-wrap h3 {
+  font-family: var(--font-display, "Lora", Georgia, serif);
   margin: 0 0 18px;
-  font-size: 1.38rem;
-  font-weight: 800;
+  font-size: 1.4rem;
+  font-weight: 600;
   color: var(--lp-forest);
   letter-spacing: -0.02em;
 }
@@ -1660,6 +1647,9 @@
 }
 
 @media (max-width: 900px) {
+  .lp-eco-grid {
+    grid-template-columns: 1fr;
+  }
   .lp-container {
     width: min(100%, calc(100% - 32px));
   }

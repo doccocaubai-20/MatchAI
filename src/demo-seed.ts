@@ -923,6 +923,14 @@ export async function clearDemoInternal(tx: Queries) {
   await tx.run(`DELETE FROM agreements WHERE author_id IN ${demo}`);
   await tx.run(`DELETE FROM rewards WHERE referrer_id IN ${demo} OR referred_id IN ${demo}`);
   await tx.run(`UPDATE users SET referrer_id=NULL WHERE referrer_id IN ${demo}`);
+  // Xóa tin pass đồ & chi tiết phòng của user demo
+  await tx.run(
+    `DELETE FROM pass_inquiries WHERE sender_id IN ${demo} OR item_id IN (SELECT id FROM pass_items WHERE user_id IN ${demo})`,
+  );
+  await tx.run(`DELETE FROM pass_items WHERE user_id IN ${demo}`);
+  await tx.run(
+    `DELETE FROM room_listing_specs WHERE listing_id IN (SELECT id FROM room_listings WHERE user_id IN ${demo})`,
+  );
   // Xóa tin đăng của user demo
   await tx.run(
     "DELETE FROM room_listings WHERE user_id IN (SELECT user_id FROM demo_users);",
@@ -1115,8 +1123,122 @@ export async function seedDemo(
     }
 
     const listingIds: string[] = [];
-    // 5. Tạo các tin ở ghép thực tế (trong đó có 1 tin dấu hiệu lừa đảo)
-    for (const l of DEMO_LISTINGS) {
+    const DEMO_SPECS: Array<{
+      listing_type: "roommate" | "full-room" | "sublease";
+      deposit: number | null;
+      electric_price: string;
+      water_price: string;
+      service_fee: number | null;
+      area_m2: number | null;
+      room_style: string;
+      private_bathroom: number | null;
+      amenities: string[];
+      house_rules: string[];
+    } | null> = [
+      null, // index 0: scam listing cố tình để thiếu thông tin cho banner + chip Cần hỏi
+      {
+        listing_type: "roommate",
+        deposit: 2000000,
+        electric_price: "3.500đ/kWh",
+        water_price: "100.000đ/người",
+        service_fee: 150000,
+        area_m2: 28,
+        room_style: "Chung cư mini",
+        private_bathroom: 1,
+        amenities: ["Điều hòa", "Nóng lạnh", "Máy giặt", "Thang máy", "Chỗ để xe"],
+        house_rules: ["Giờ giấc tự do", "Không chung chủ", "Nấu ăn tự do"],
+      },
+      {
+        listing_type: "roommate",
+        deposit: null,
+        electric_price: "",
+        water_price: "",
+        service_fee: null,
+        area_m2: null,
+        room_style: "Phòng trọ khép kín",
+        private_bathroom: 1,
+        amenities: ["Điều hòa", "Nóng lạnh", "Chỗ để xe"],
+        house_rules: ["Giờ giấc tự do"],
+      },
+      {
+        listing_type: "sublease",
+        deposit: 1700000,
+        electric_price: "3.800đ/kWh",
+        water_price: "90.000đ/người",
+        service_fee: 120000,
+        area_m2: 25,
+        room_style: "Nhà nguyên căn",
+        private_bathroom: 1,
+        amenities: ["Điều hòa", "Nóng lạnh", "Bếp nấu ăn", "Ban công / Cửa sổ", "Chỗ để xe"],
+        house_rules: ["Giờ giấc tự do", "Không chung chủ", "Nấu ăn tự do"],
+      },
+      null,
+      {
+        listing_type: "roommate",
+        deposit: 2800000,
+        electric_price: "Giá dân",
+        water_price: "Giá dân",
+        service_fee: 220000,
+        area_m2: 65,
+        room_style: "Căn hộ chung cư",
+        private_bathroom: 0,
+        amenities: ["Điều hòa", "Nóng lạnh", "Máy giặt", "Tủ lạnh", "Bếp nấu ăn", "Thang máy", "Ban công / Cửa sổ"],
+        house_rules: ["Giờ giấc tự do", "Không chung chủ", "Hạn chế khách qua đêm"],
+      },
+      {
+        listing_type: "full-room",
+        deposit: 3200000,
+        electric_price: "3.800đ/kWh",
+        water_price: "28.000đ/m³",
+        service_fee: 180000,
+        area_m2: 25,
+        room_style: "Phòng trọ khép kín",
+        private_bathroom: 1,
+        amenities: ["Điều hòa", "Nóng lạnh", "Khóa vân tay", "Ban công / Cửa sổ"],
+        house_rules: ["Giờ giấc tự do", "Không chung chủ"],
+      },
+      {
+        listing_type: "roommate",
+        deposit: 2200000,
+        electric_price: "Giá dân",
+        water_price: "Giá dân",
+        service_fee: 150000,
+        area_m2: 18,
+        room_style: "Nhà nguyên căn",
+        private_bathroom: 0,
+        amenities: ["Điều hòa", "Nóng lạnh", "Máy giặt", "Bếp nấu ăn", "Ban công / Cửa sổ", "Chỗ để xe"],
+        house_rules: ["Giờ giấc tự do", "Không chung chủ", "Nấu ăn tự do"],
+      },
+      null,
+      {
+        listing_type: "sublease",
+        deposit: 1500000,
+        electric_price: "3.700đ/kWh",
+        water_price: "100.000đ/người",
+        service_fee: 130000,
+        area_m2: 30,
+        room_style: "Chung cư mini",
+        private_bathroom: 1,
+        amenities: ["Điều hòa", "Nóng lạnh", "Máy giặt", "Chỗ để xe"],
+        house_rules: ["Giờ giấc tự do", "Không chung chủ"],
+      },
+      null,
+      {
+        listing_type: "full-room",
+        deposit: 5200000,
+        electric_price: "3.800đ/kWh",
+        water_price: "100.000đ/người",
+        service_fee: 200000,
+        area_m2: 35,
+        room_style: "Chung cư mini",
+        private_bathroom: 1,
+        amenities: ["Điều hòa", "Nóng lạnh", "Bếp nấu ăn", "Thang máy", "Khóa vân tay"],
+        house_rules: ["Giờ giấc tự do", "Không chung chủ", "Nấu ăn tự do"],
+      },
+    ];
+
+    // 5. Tạo các tin ở ghép / tìm trọ thực tế (trong đó có 1 tin dấu hiệu lừa đảo)
+    for (const [idx, l] of DEMO_LISTINGS.entries()) {
       const ownerId = createdUserIds[l.userIndex];
       const listingId = uid();
       listingIds.push(listingId);
@@ -1135,6 +1257,152 @@ export async function seedDemo(
         l.description,
         searchText,
         timestamp,
+      );
+      const spec = DEMO_SPECS[idx];
+      if (spec) {
+        await tx.run(
+          `INSERT INTO room_listing_specs(
+             listing_id,listing_type,deposit,electric_price,water_price,service_fee,
+             area_m2,room_style,private_bathroom,amenities,house_rules,updated
+           ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+          listingId,
+          spec.listing_type,
+          spec.deposit,
+          spec.electric_price,
+          spec.water_price,
+          spec.service_fee,
+          spec.area_m2,
+          spec.room_style,
+          spec.private_bathroom,
+          JSON.stringify(spec.amenities),
+          JSON.stringify(spec.house_rules),
+          timestamp,
+        );
+      }
+    }
+
+    // 5b. Tạo 8 món đồ pass thực tế của sinh viên quanh Hà Đông, Thanh Xuân, Cầu Giấy
+    const DEMO_PASS_ITEMS: Array<{
+      userIndex: number;
+      title: string;
+      category: "furniture" | "appliance" | "kitchen" | "study" | "decor" | "other";
+      condition: "like-new" | "good" | "used" | "free";
+      price: number;
+      original_price: number | null;
+      area: string;
+      pickup_note: string;
+      description: string;
+    }> = [
+      {
+        userIndex: 1,
+        title: "Tủ lạnh mini Aqua 90L còn bảo hành",
+        category: "appliance",
+        condition: "like-new",
+        price: 1650000,
+        original_price: 2950000,
+        area: "Mộ Lao, Hà Đông",
+        pickup_note: "Tầng 3 có thang máy, hỗ trợ bê xuống sân buổi tối sau 18h.",
+        description: "Mình tốt nghiệp về quê nên pass lại tủ lạnh mini Aqua 90L mua mới 10 tháng, chạy êm, làm đá nhanh, khay kính nguyên vẹn. Qua xem và test điện thoải mái tại phòng rồi mới lấy.",
+      },
+      {
+        userIndex: 3,
+        title: "Bàn học gỗ thông chân sắt 1m2 x 60cm",
+        category: "study",
+        condition: "good",
+        price: 380000,
+        original_price: 790000,
+        area: "Văn Quán, Hà Đông",
+        pickup_note: "Có thể tháo gọn chân sắt chở bằng xe máy, lấy sau 17h30.",
+        description: "Bàn chắc chắn không rung lắc, mặt gỗ không bong tróc, để vừa 1 màn hình 27 inch và laptop. Tặng kèm miếng lót chuột cỡ lớn cho bạn sinh viên nào qua lấy sớm.",
+      },
+      {
+        userIndex: 5,
+        title: "Ghế xoay lưới công thái học có tựa đầu",
+        category: "furniture",
+        condition: "like-new",
+        price: 690000,
+        original_price: 1350000,
+        area: "Dịch Vọng, Cầu Giấy",
+        pickup_note: "Xem trực tiếp gần công viên Cầu Giấy, có sẵn chỗ gửi xe.",
+        description: "Ghế ngả lưng êm, piston nâng hạ mượt, lưới không võng. Mình đổi sang phòng full đồ có sẵn ghế nên pass lại cho gọn, ưu tiên bạn qua xem trực tiếp.",
+      },
+      {
+        userIndex: 6,
+        title: "Bếp từ đơn Sunhouse kèm nồi lẩu inox",
+        category: "kitchen",
+        condition: "good",
+        price: 320000,
+        original_price: 680000,
+        area: "Nguyễn Trãi, Thanh Xuân",
+        pickup_note: "Qua thử đun nước trực tiếp gần ĐH KHXH&NV.",
+        description: "Bếp dùng kỹ nên mặt kính sạch, phím bấm nhạy, nấu mì và kho thịt rất nhanh. Pass luôn cả bộ bếp kèm nồi inox 24cm cho bạn nào mới dọn phòng.",
+      },
+      {
+        userIndex: 7,
+        title: "Đệm bông ép 1m6 x 2m dày 9cm gập 3",
+        category: "decor",
+        condition: "good",
+        price: 450000,
+        original_price: 1100000,
+        area: "Văn Phú, Hà Đông",
+        pickup_note: "Gập 3 buộc sau xe máy chở được, đã giặt sạch vỏ bọc.",
+        description: "Đệm phẳng không xẹp lún, mình luôn trải ga bọc nên ruột đệm còn trắng sạch. Chuyển sang phòng giường 1m2 nên nhượng lại giá sinh viên.",
+      },
+      {
+        userIndex: 8,
+        title: "Quạt đứng Senko 5 cánh chạy êm",
+        category: "appliance",
+        condition: "used",
+        price: 180000,
+        original_price: 450000,
+        area: "Xuân Thủy, Cầu Giấy",
+        pickup_note: "Lấy buổi trưa hoặc cuối tuần quanh ngõ 165 Xuân Thủy.",
+        description: "Quạt gió khỏe, 3 tốc độ ổn định, cánh và lồng mình vừa tháo rửa sạch sẽ. Phù hợp bạn nào cần thêm quạt tiết kiệm điện điều hòa mùa hè.",
+      },
+      {
+        userIndex: 9,
+        title: "Giá sách gỗ 4 tầng + đèn bàn học chống cận",
+        category: "study",
+        condition: "like-new",
+        price: 260000,
+        original_price: 540000,
+        area: "Chiến Thắng, Hà Đông",
+        pickup_note: "Gần ĐH Kiến trúc, lấy combo fix nhẹ xăng xe.",
+        description: "Kệ gỗ 4 tầng đựng được nhiều giáo trình dày, đèn bàn 3 chế độ ánh sáng ấm/trắng tiện học đêm không chói bạn cùng phòng.",
+      },
+      {
+        userIndex: 10,
+        title: "Tặng giá phơi inox chữ A & 15 móc áo",
+        category: "decor",
+        condition: "free",
+        price: 0,
+        original_price: null,
+        area: "Mộ Lao, Hà Đông",
+        pickup_note: "Qua lấy trước Chủ nhật ở ngõ 3 Mộ Lao, nhắn mình hẹn giờ nhé.",
+        description: "Nhóm mình sắp chuyển sang căn hộ có giàn phơi sẵn nên tặng lại giá phơi inox còn chắc chắn kèm một bó móc nhựa cho bạn sinh viên mới lên nhập học.",
+      },
+    ];
+
+    for (const [i, item] of DEMO_PASS_ITEMS.entries()) {
+      const ownerId = createdUserIds[item.userIndex];
+      const itemId = uid();
+      const itemTs = timestamp - i * 3600;
+      await tx.run(
+        `INSERT INTO pass_items(id,user_id,title,category,condition,price,original_price,area,pickup_note,description,search_text,status,created,updated)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,'available',?,?)`,
+        itemId,
+        ownerId,
+        item.title,
+        item.category,
+        item.condition,
+        item.price,
+        item.original_price,
+        item.area,
+        item.pickup_note,
+        item.description,
+        caseFold(`${item.title} ${item.area} ${item.description}`),
+        itemTs,
+        itemTs,
       );
     }
 

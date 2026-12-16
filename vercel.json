@@ -5,7 +5,16 @@
   "buildCommand": "npm run build:vercel",
   "outputDirectory": "dist/vercel-public",
   "rewrites": [
-    { "source": "/api/:path*", "destination": "/api/router?__rm_path=:path*" }
+    { "source": "/api/:path*", "destination": "/api/router?__rm_path=:path*" },
+    { "source": "/pass-do", "destination": "/index.html" },
+    { "source": "/tin-o-ghep", "destination": "/index.html" },
+    { "source": "/tim-phong", "destination": "/index.html" },
+    { "source": "/o-ghep", "destination": "/index.html" },
+    { "source": "/chinh-sach-du-lieu", "destination": "/index.html" },
+    { "source": "/bao-mat", "destination": "/index.html" },
+    { "source": "/privacy", "destination": "/index.html" },
+    { "source": "/dat-lai-mat-khau", "destination": "/index.html" },
+    { "source": "/reset-password", "destination": "/index.html" }
   ],
   "crons": [{ "path": "/api/maintenance/expire", "schedule": "0 19 * * *" }]
 }

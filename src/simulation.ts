@@ -144,6 +144,60 @@ export const FALLBACK_SCENARIOS: Record<string, { situation: string; options: st
       "Chỉ nuôi thú cưng nhỏ trong lồng như chuột hamster hoặc nuôi cá cảnh",
     ],
   },
+  "Điều hòa & Quạt mùa nóng": {
+    situation:
+      "Tháng 6 Hà Nội nóng 39°C, giá điện phòng trọ 4.000đ/kWh. Một người muốn bật điều hòa 24°C gần như cả tối và cuối tuần, người kia muốn tiết kiệm chỉ bật 3–4 tiếng khi ngủ.",
+    options: [
+      "Chốt nhiệt độ 26–27°C kèm quạt, hẹn giờ tắt lúc 4h sáng cho mát đều mà đỡ tốn điện",
+      "Bật tự do theo nhu cầu thoải mái nhất và chia đều hóa đơn điện cuối tháng",
+      "Ghi ước lượng giờ bật ban ngày: ai ở phòng bật thêm thì bù thêm 15–20% phần điện",
+    ],
+  },
+  "Ánh sáng & Tiếng ồn lúc nghỉ": {
+    situation:
+      "Trong phòng khép kín 22m2, một người đi ngủ lúc 22h30 vì sáng học ca 1, còn người kia làm đồ án đến 1h sáng có tiếng gõ phím và ánh sáng màn hình.",
+    options: [
+      "Sau 22h30 tắt đèn trần, chỉ bật đèn bàn hướng xuống bàn và đeo tai nghe kín",
+      "Lắp rèm che giường hoặc ra khu vực sinh hoạt chung nếu cần họp nhóm, gọi điện",
+      "Sinh hoạt nhẹ trong phòng nhưng tránh gọi thoại và chỉnh độ sáng màn hình thấp",
+    ],
+  },
+  "Người yêu / Bạn thân ghé phòng": {
+    situation:
+      "Cuối tuần một người muốn rủ người yêu ghé phòng nấu bữa trưa và ngồi chơi đến 21h, trong khi phòng chỉ có một không gian sinh hoạt chung.",
+    options: [
+      "Không đưa người yêu hoặc bạn khác giới vào phòng, gặp nhau ở ngoài để giữ sự tự nhiên",
+      "Được ghé chơi ban ngày nếu báo trước ít nhất 1 ngày và về trước 21h",
+      "Cho phép ghé cuối tuần tối đa 2 lần/tháng, giữ ý tứ không gian và không ngủ lại",
+    ],
+  },
+  "Điểm dễ khó chịu nhất về vệ sinh": {
+    situation:
+      "Cả hai đều tự thấy mình gọn gàng, nhưng người A rất khó chịu khi thấy tóc rụng ở sàn nhà tắm, còn người B lại ám ảnh bát đũa ngâm qua đêm ở bồn rửa.",
+    options: [
+      "Ghi rõ 2 nguyên tắc bắt buộc: vớt tóc ngay sau khi tắm và rửa bát trong cùng ngày",
+      "Mỗi người tự nhận dọn đúng khu vực mình kỹ tính hơn để đỡ phải nhắc nhau",
+      "Thống nhất nhắc nhẹ qua tin nhắn ngay khi thấy khó chịu, không giữ trong lòng",
+    ],
+  },
+  "Phong cách chia & nhắc tiền": {
+    situation:
+      "Tiền nước uống, túi rác, dầu rửa bát thường lặt vặt 30–50k mỗi lần, lại có tháng một người bận nên chuyển tiền điện chậm 4 ngày so với hẹn.",
+    options: [
+      "Ghi toàn bộ khoản chung vào Góc sống chung và đối chiếu chuyển khoản vào ngày 05 hàng tháng",
+      "Chuyển khoản chia ngay trong 24h sau mỗi lần mua để không ai phải ngại nhắc nợ",
+      "Lập quỹ chung 150.000đ/người đầu tháng cho đồ tiêu hao; hóa đơn lớn đóng đúng hạn",
+    ],
+  },
+  "Kỳ vọng mối quan hệ ở ghép": {
+    situation:
+      "Một người muốn cuối tuần rủ nhau nấu lẩu, tâm sự chuyện trường lớp; người kia hướng nội, đi làm về chỉ muốn đeo tai nghe nghỉ ngơi riêng.",
+    options: [
+      "Giữ quan hệ đồng cư văn minh, tôn trọng tối đa khoảng riêng của mỗi người",
+      "Thỉnh thoảng ăn chung hoặc hỏi thăm khi cả hai cùng rảnh, không đặt áp lực phải thân",
+      "Chủ động duy trì một bữa cơm chung hoặc buổi nói chuyện ngắn mỗi 2 tuần",
+    ],
+  },
 };
 
 export const FALLBACK_COMPROMISES: Record<string, string> = {
@@ -169,6 +223,18 @@ export const FALLBACK_COMPROMISES: Record<string, string> = {
     "Giữ nếp sinh hoạt độc lập hàng ngày, đồng thời duy trì 1 bữa cơm chung hoặc buổi trò chuyện cuối tuần mỗi tháng một lần.",
   "Thú cưng":
     "Tạm thời không nuôi chó mèo thả rông trong phòng trọ dưới 25m2. Nếu muốn nuôi cần cam kết dọn cát 2 lần/ngày và đóng thêm khoản vệ sinh chung.",
+  "Điều hòa & Quạt mùa nóng":
+    "Mùa nóng thống nhất bật điều hòa từ 22:00 đến 04:00 ở mức 26–27°C kèm quạt. Nếu một bên dùng thêm ban ngày trên 4 tiếng/ngày sẽ phụ thêm 15% hóa đơn điện tháng đó.",
+  "Ánh sáng & Tiếng ồn lúc nghỉ":
+    "Sau 23:00 tắt đèn trần, chỉ bật đèn bàn nhỏ chiếu hẹp và đeo tai nghe. Mọi cuộc gọi hoặc họp nhóm sau giờ này chuyển ra ban công/hành lang.",
+  "Người yêu / Bạn thân ghé phòng":
+    "Người yêu hoặc bạn khác giới chỉ ghé chơi ban ngày (09:00–21:00) khi đã báo trước ít nhất 1 ngày và được người ở cùng đồng ý, không lưu trú qua đêm.",
+  "Điểm dễ khó chịu nhất về vệ sinh":
+    "Thống nhất hai điểm không để tồn: dọn tóc rụng ngay sau khi tắm và rửa bát đũa, buộc kín rác thực phẩm trước 22:00 mỗi tối.",
+  "Phong cách chia & nhắc tiền":
+    "Ghi mọi khoản chung vào Góc sống chung ngay khi mua, tổng kết cố định vào ngày 05 hàng tháng và chuyển khoản trong 24 giờ sau khi chốt.",
+  "Kỳ vọng mối quan hệ ở ghép":
+    "Tôn trọng lịch sinh hoạt độc lập ngày thường (đeo tai nghe hoặc kéo rèm là cần yên tĩnh), đồng thời thoải mái ăn chung hoặc trò chuyện khi cả hai cùng rảnh cuối tuần.",
 };
 
 export function selectSimulationTopics(

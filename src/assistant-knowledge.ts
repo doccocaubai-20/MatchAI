@@ -106,10 +106,10 @@ export const KNOWLEDGE_BASE: KnowledgeEntry[] = [
     title: "Tin ở ghép và cảnh báo an toàn phòng trọ",
     category: "Tin ở ghép",
     content:
-      "Mục Tin ở ghép chuẩn hóa thông tin phòng trọ: " +
-      "- 2 loại tin: 'Đã có phòng' (cần tìm người dọn vào) và 'Tìm người cùng thuê' (cùng nhau tìm thuê căn hộ mới). " +
-      "- Thông tin chuẩn hóa gồm: khu vực, chi phí mỗi người/tháng, số người cần tìm, ngày vào ở, mô tả. " +
-      "- Khách chưa đăng nhập có thể xem danh sách tin công khai, lọc theo khu vực/giá/loại tin và chia sẻ liên kết trực tiếp. " +
+      "Mục Tìm trọ & Tin ở ghép chuẩn hóa thông tin phòng trọ: " +
+      "- Phân loại rõ: Tìm bạn ở ghép (đã có phòng / tìm người cùng thuê), Cho thuê nguyên phòng và Sang nhượng phòng trọ. " +
+      "- Thông tin chuẩn hóa gồm: khu vực, tiền phòng, tiền cọc, giá điện/nước, phí dịch vụ ước tính, diện tích, tiện nghi và nội quy. Hệ thống tự ước tính tổng chi phí dự kiến/tháng và gợi ý các mục còn thiếu cần hỏi chủ nhà. " +
+      "- Khách chưa đăng nhập có thể xem danh sách tin công khai, lọc theo khu vực/giá/loại hình và chia sẻ liên kết trực tiếp. " +
       "- Đăng nhập để tự đăng tin của mình, gửi lời mời kết nối trực tiếp từ tin đăng hoặc báo cáo tin vi phạm. " +
       "- Cảnh báo rủi ro an toàn: Tin có dấu hiệu lừa đảo (đòi chuyển cọc gấp, chỉ còn hôm nay...) sẽ hiển thị banner cảnh báo an toàn cho người xem. " +
       "- Để soạn bằng trợ lý, chọn Soạn tin ở ghép, nhập loại tin và các thông tin đã biết. Mở bản nháp để sửa, bổ sung mục còn trống và xác nhận đăng công khai.",
@@ -198,6 +198,29 @@ export const KNOWLEDGE_BASE: KnowledgeEntry[] = [
       "vẫn đang tìm",
       "tươi mới",
       "tạm ẩn",
+    ],
+  },
+  {
+    id: "pass_items",
+    title: "Chợ Pass đồ sinh viên & chuyển trọ",
+    category: "Chợ Pass đồ",
+    content:
+      "Chợ Pass đồ giúp sinh viên và người ở ghép nhượng lại hoặc tặng đồ dùng phòng trọ gần khu vực (bàn học, ghế, tủ lạnh mini, quạt, bếp từ, đệm, giá phơi...). " +
+      "- Ai cũng có thể xem và lọc đồ pass theo khu vực, danh mục, tình trạng, mức giá hoặc mục Tặng miễn phí. " +
+      "- Người đã đăng nhập có thể đăng tối đa 10 món đang mở, dùng tính năng gợi ý khoảng giá pass hợp lý, đổi trạng thái (Còn đồ / Đang giữ gạch / Đã pass) và nhận lời nhắn hỏi mua ngay trong ứng dụng. " +
+      "- Hệ thống tự động gắn lưu ý an toàn nếu tin đăng hoặc lời nhắn có dấu hiệu đòi cọc chuyển khoản trước khi xem đồ trực tiếp.",
+    source: "HUONG_DAN_TINH_NANG.md (Chợ Pass đồ)",
+    keywords: [
+      "pass đồ",
+      "pass do",
+      "thanh lý",
+      "chợ pass",
+      "đồ cũ",
+      "tặng đồ",
+      "nội thất",
+      "bàn học",
+      "tủ lạnh",
+      "chuyển trọ",
     ],
   },
 ];

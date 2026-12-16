@@ -3,9 +3,15 @@ import type {
   Habit,
   House,
   Match,
+  PassCategory,
+  PassCondition,
+  PassItem,
+  PassStatus,
   Plan,
   Profile,
   RoomListing,
+  RoomListingSpecs,
+  RoomListingType,
   ExtractedProfileResponse,
   SimulationItem,
   SimulationAnswerItem,
@@ -21,7 +27,12 @@ import type {
   AssistantListingDraft,
   VerificationDocumentType,
 } from "./api-types.js";
-import { scenarios, type LifestyleAnswers } from "./cohabitation.js";
+import {
+  checkProfileConsistency,
+  scenarioGroups,
+  scenarios,
+  type LifestyleAnswers,
+} from "./cohabitation.js";
 import { SCHOOL_CAMPUSES, HOMETOWNS, FORMER_HOMETOWNS, NO_SCHOOL, OTHER_SCHOOL, catalogSchool, catalogHometown, schoolCampus } from "./profile-catalog.js";
 import { SCORE_WEIGHTS, roundEven } from "./match-score.js";
 import {
@@ -47,6 +58,7 @@ const PUBLIC_ALIAS_PATHS = new Set([
   "/quyen-rieng-tu",
   "/privacy",
   "/tin-o-ghep",
+  "/pass-do",
 ]);
 
 function resolvePublicRouteFromUrl(): {
@@ -133,9 +145,12 @@ const titlemap = {
   home: "Tổng quan",
   setup: "Thiết lập hồ sơ",
   discover: "Khám phá",
-  listings: "Tin ở ghép",
-  "listing-detail": "Chi tiết tin ở ghép",
-  "my-listing": "Tin của tôi",
+  listings: "Tìm trọ & Ở ghép",
+  "listing-detail": "Chi tiết phòng",
+  "my-listing": "Tin phòng của tôi",
+  "pass-market": "Chợ Pass đồ",
+  "pass-detail": "Chi tiết món đồ",
+  "my-pass": "Đồ pass của tôi",
   saved: "Hồ sơ đã lưu",
   inbox: "Kết nối",
   house: "Góc sống chung",
@@ -164,9 +179,9 @@ const traits: {
   },
   {
     k: "clean",
-    name: "Thói quen gọn gàng",
-    question: "Những lần nấu ăn gần đây, bạn thường dọn phần mình khi nào?",
-    options: ["Từ ba ngày sau hoặc khi cần dùng lại", "Khoảng hai ngày sau", "Vào ngày hôm sau", "Muộn hơn trong cùng ngày", "Ngay sau khi dùng"],
+    name: "Nhịp dọn dẹp bếp & đồ dùng",
+    question: "Mấy lần nấu ăn gần đây, thực tế bạn thường rửa dọn vào lúc nào?",
+    options: ["Để vài hôm khi rảnh hoặc cần dùng lại mới dọn", "Thường gom dọn sau khoảng 2 ngày", "Để qua đêm rồi dọn vào sáng hôm sau", "Dọn gọn vào cuối buổi tối cùng ngày", "Rửa dọn ngay sau khi ăn xong"],
   },
   {
     k: "guests",
@@ -189,6 +204,7 @@ const svgPaths: Record<string, string> = {
   home: '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
   discover: '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>',
   listings: '<rect width="16" height="20" x="4" y="2" rx="2" ry="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01"/><path d="M16 6h.01"/><path d="M8 10h.01"/><path d="M16 10h.01"/><path d="M8 14h.01"/><path d="M16 14h.01"/>',
+  passBag: '<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/>',
   saved: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
   inbox: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   house: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
@@ -360,10 +376,20 @@ interface ViewState {
   listingDetail: RoomListing | null;
   listingResults: { listings: RoomListing[]; has_more: boolean } | null;
   homeListings: RoomListing[] | null;
-  listingFilters: { kind: string; q: string; max_price: string; offset: number };
+  listingFilters: { kind: string; listing_type: string; q: string; max_price: string; offset: number };
   myListing: RoomListing | null;
   listingLoading: boolean;
   listingError: string;
+  passId: string | null;
+  passReturn: string | null;
+  passDetail: { item: PassItem; is_owner: boolean } | null;
+  passResults: { items: PassItem[]; has_more: boolean } | null;
+  myPassItems: PassItem[] | null;
+  passFilters: { category: string; condition: string; area: string; q: string; max_price: string; free_only: boolean; offset: number };
+  passLoading: boolean;
+  passError: string;
+  passHelperLoading: boolean;
+  passHelperResult: ApiResponses["/ai/pass-helper"] | null;
   aiExtractText: string;
   aiExtractConsent: boolean;
   aiExtractLoading: boolean;
@@ -442,10 +468,20 @@ const S: ViewState = {
   listingReturn: null,
   listingDetail: null,
   listingResults: null,
-  listingFilters: { kind: "", q: "", max_price: "", offset: 0 },
+  listingFilters: { kind: "", listing_type: "", q: "", max_price: "", offset: 0 },
   myListing: null,
   listingLoading: false,
   listingError: "",
+  passId: null,
+  passReturn: null,
+  passDetail: null,
+  passResults: null,
+  myPassItems: null,
+  passFilters: { category: "", condition: "", area: "", q: "", max_price: "", free_only: false, offset: 0 },
+  passLoading: false,
+  passError: "",
+  passHelperLoading: false,
+  passHelperResult: null,
   aiExtractText: "",
   aiExtractConsent: true,
   aiExtractLoading: false,
@@ -525,6 +561,9 @@ function setPage(page: Page, syncUrl = true) {
     const value = page === "listings" ? "all" : page === "listing-detail" ? S.listingId : null;
     if (value) url.searchParams.set("tin", value);
     else url.searchParams.delete("tin");
+    const passVal = page === "pass-market" ? "all" : page === "pass-detail" ? S.passId : null;
+    if (passVal) url.searchParams.set("pass-do", passVal);
+    else url.searchParams.delete("pass-do");
     url.searchParams.delete("auth");
     url.searchParams.delete("register");
     url.searchParams.delete("quyen-rieng-tu");
@@ -607,12 +646,17 @@ function publicBanner() {
 function mobileNavigation() {
   const tabs = [
     ["home", icons.home, "Tổng quan"],
-    ["discover", icons.discover, "Khám phá"],
-    ["listings", svg(svgPaths.listings), "Tin ở ghép"],
-    ["saved", icons.saved, "Đã lưu"],
+    ["discover", icons.discover, "Tìm bạn"],
+    ["listings", svg(svgPaths.listings), "Tìm trọ"],
+    ["pass-market", svg(svgPaths.passBag), "Pass đồ"],
     ["inbox", icons.inbox, "Kết nối"],
   ] as const;
-  const current = S.page === "chat" ? "inbox" : S.page === "setup" ? "home" : S.page === "listing-detail" || S.page === "my-listing" ? "listings" : S.page;
+  const current =
+    S.page === "chat" ? "inbox"
+    : S.page === "setup" ? "home"
+    : S.page === "listing-detail" || S.page === "my-listing" ? "listings"
+    : S.page === "pass-detail" || S.page === "my-pass" ? "pass-market"
+    : S.page;
   return `<nav class="mobile-navigation" aria-label="Điều hướng chính">${tabs.map(([page, icon, label]) =>
     `<button type="button" data-page="${page}" ${current === page ? 'aria-current="page"' : ""}><span aria-hidden="true">${icon}</span>${label}</button>`).join("")}</nav>`;
 }
@@ -686,8 +730,8 @@ function authRightContent() {
     <p class="muted" style="margin-bottom:20px">${reg ? "Tạo hồ sơ để tìm bạn ở ghép phù hợp với lịch sinh hoạt và ngân sách của bạn." : "Mừng bạn trở lại! Tiếp tục hành trình tìm đúng bạn cùng phòng."}</p>
     ${!reg && S.authNotice ? `<div class="auth-notice success" role="status">${esc(S.authNotice)}</div>` : ""}
     <form id="auth-form">
-      ${reg ? `<div class="field"><label>Họ và tên hiển thị</label><input name="name" required minlength="2" maxlength="60" placeholder="Nguyễn Minh Anh" autocomplete="name"></div>` : ""}
-      <div class="field"><label>Email</label><input type="email" name="email" required autocomplete="email" placeholder="ban@example.com"></div>
+      ${reg ? `<div class="field"><label for="auth-name">Họ và tên hiển thị</label><input id="auth-name" name="name" required minlength="2" maxlength="60" placeholder="Nguyễn Minh Anh" autocomplete="name"></div>` : ""}
+      <div class="field"><label for="auth-email">Email</label><input id="auth-email" type="email" name="email" required autocomplete="email" placeholder="ban@example.com"></div>
       <div class="field">
         <div class="auth-field-head">
           <label for="auth-password">Mật khẩu</label>
@@ -705,7 +749,7 @@ function authRightContent() {
       <button class="btn btn-primary full" style="margin-top:14px" type="submit">${reg ? "Tạo tài khoản và bắt đầu" : "Đăng nhập"} →</button>
       ${S.googleEnabled ? `<div class="auth-divider"><span>hoặc</span></div>${button("auth-google", "Tiếp tục với Google", "btn btn-outline full google-action")}` : ""}
     </form>
-    <div class="form-switch" style="margin-top:18px"><a href="/?tin=all" data-page="listings" style="color:var(--brand);font-weight:650">Xem tin ở ghép</a></div>
+    <div class="form-switch" style="margin-top:18px"><a href="/?tin=all" data-page="listings" style="color:var(--brand);font-weight:650">Tìm trọ &amp; Ở ghép</a> · <a href="/?pass-do=all" data-page="pass-market" style="color:var(--brand);font-weight:650">Chợ Pass đồ</a></div>
     <div class="form-switch" style="margin-top:10px">${reg ? "Đã có tài khoản?" : "Chưa có tài khoản?"} <button type="button" data-action="auth-mode" data-value="${reg ? "login" : "register"}" style="color:var(--brand);font-weight:750">${reg ? "Đăng nhập" : "Đăng ký miễn phí"}</button></div>
     <p class="fineprint" style="margin-top:24px;text-align:center">Bạn có thể tạm ẩn hồ sơ ở Hồ sơ của tôi hoặc xóa tài khoản trong Cài đặt.</p>`;
 }
@@ -809,7 +853,7 @@ function chrome(content: string) {
   let u = S.me.user,
     p = S.me.profile,
     avatarName = u.name;
-  return `<div class="layout"><div class="sidebar-scrim ${S.mobile ? "open" : ""}" data-action="close-mobile-menu"></div><aside class="sidebar ${S.mobile ? "open" : ""}"><div class="brand" data-page="home"><span class="brand-symbol">${svg(svgPaths.home, 20)}</span><div><div class="brandname">Roommate<span>Match</span></div><div class="brandsub">Cùng nhà, đúng nhịp sống</div></div></div><div class="nav-section">KHÔNG GIAN CỦA BẠN</div><nav class="nav">${nav("home", "Tổng quan", icons.home)}${nav("discover", "Khám phá", icons.discover)}${nav("listings", "Tin ở ghép", svg(svgPaths.listings))}${nav("saved", "Hồ sơ đã lưu", icons.saved)}${nav("inbox", "Kết nối", icons.inbox, activityBadge("nav-badge"))}${nav("house", "Góc sống chung", icons.house)}</nav><div class="nav-section">TÀI KHOẢN</div><nav class="nav">${nav("profile", "Hồ sơ của tôi", icons.profile)}${nav("settings", "Cài đặt", icons.settings)}${u.is_admin ? nav("admin", "Quản trị", icons.admin) : ""}</nav><div class="side-bottom"><div class="side-utility-links"><button type="button" class="side-utility-btn ${S.page === "referral" ? "active" : ""}" data-page="referral">Giới thiệu</button><button type="button" class="side-utility-btn ${S.page === "plans" ? "active" : ""}" data-page="plans">Gói</button><button type="button" class="side-utility-btn ${S.page === "support" ? "active" : ""}" data-page="support">Hỗ trợ</button></div>${p.profile_complete && S.page !== "home" && (!p.active || p.confirmed <= Date.now() / 1000 - 72 * 3600) ? `<div class="side-tip"><strong>Hồ sơ đang tạm ẩn</strong><p>Xác nhận lại để bạn bè tiếp tục nhìn thấy hồ sơ.</p>${button("renew", "✓ Vẫn đang tìm", "btn btn-light btn-sm")}</div>` : ""}<div class="userbottom"><div class="profile-mini">${avatar(avatarName, "blue")}<div><b>${esc(avatarName)}</b><div class="user-meta">${p.active ? "Hồ sơ đang bật" : "Đã tạm ẩn"}</div></div></div></div></div></aside><main class="main"><header class="topbar"><div class="toolbar-side"><button class="iconbtn top-menu" data-action="menu" aria-label="Mở menu">${svg(svgPaths.menu, 18)}</button><div class="breadcrumbs">RoommateMatch <span style="color:#94a3b8">/</span> <strong>${titlemap[S.page]}</strong></div></div><div class="toolbar-side"><button class="iconbtn activity-button" data-action="go-activity" aria-label="Hoạt động kết nối" title="Hoạt động kết nối">${svg(svgPaths.inbox, 18)}${activityBadge()}</button>${topbarUserMenu(u, avatarName)}</div></header><div class="pageview">${S.page === "home" || S.page === "setup" ? "" : publicBanner()}${content}${foot()}</div></main>${mobileNavigation()}</div>${S.dialog ? dialogMarkup() : ""}`;
+  return `<div class="layout"><div class="sidebar-scrim ${S.mobile ? "open" : ""}" data-action="close-mobile-menu"></div><aside class="sidebar ${S.mobile ? "open" : ""}"><div class="brand" data-page="home"><span class="brand-symbol">${svg(svgPaths.home, 19)}</span><div><div class="brandname">Roommate<span>Match</span></div><div class="brandsub">Ở ghép hợp nếp sống</div></div></div><div class="nav-section">KHÔNG GIAN CỦA BẠN</div><nav class="nav">${nav("home", "Tổng quan", icons.home)}${nav("discover", "Khám phá bạn ghép", icons.discover)}${nav("listings", "Tìm trọ & Ở ghép", svg(svgPaths.listings))}${nav("pass-market", "Chợ Pass đồ", svg(svgPaths.passBag))}${nav("saved", "Hồ sơ đã lưu", icons.saved)}${nav("inbox", "Kết nối", icons.inbox, activityBadge("nav-badge"))}${nav("house", "Góc sống chung", icons.house)}</nav><div class="nav-section">TÀI KHOẢN</div><nav class="nav">${nav("profile", "Hồ sơ của tôi", icons.profile)}${nav("settings", "Cài đặt", icons.settings)}${u.is_admin ? nav("admin", "Quản trị", icons.admin) : ""}</nav><div class="side-bottom"><div class="side-utility-links"><button type="button" class="side-utility-btn ${S.page === "referral" ? "active" : ""}" data-page="referral">Giới thiệu</button><button type="button" class="side-utility-btn ${S.page === "plans" ? "active" : ""}" data-page="plans">Gói</button><button type="button" class="side-utility-btn ${S.page === "support" ? "active" : ""}" data-page="support">Hỗ trợ</button></div>${p.profile_complete && S.page !== "home" && (!p.active || p.confirmed <= Date.now() / 1000 - 72 * 3600) ? `<div class="side-tip"><strong>Hồ sơ đang tạm ẩn</strong><p>Xác nhận lại để bạn bè tiếp tục nhìn thấy hồ sơ.</p>${button("renew", "✓ Vẫn đang tìm", "btn btn-light btn-sm")}</div>` : ""}<div class="userbottom"><div class="profile-mini">${avatar(avatarName, "blue")}<div><b>${esc(avatarName)}</b><div class="user-meta">${p.active ? "Hồ sơ đang bật" : "Đã tạm ẩn"}</div></div></div></div></div></aside><main class="main"><header class="topbar"><div class="toolbar-side"><button class="iconbtn top-menu" data-action="menu" aria-label="Mở menu">${svg(svgPaths.menu, 18)}</button><div class="breadcrumbs">RoommateMatch <span style="color:var(--line)">/</span> <strong>${titlemap[S.page]}</strong></div></div><div class="toolbar-side"><button class="iconbtn activity-button" data-action="go-activity" aria-label="Hoạt động kết nối" title="Hoạt động kết nối">${svg(svgPaths.inbox, 18)}${activityBadge()}</button>${topbarUserMenu(u, avatarName)}</div></header><div class="pageview">${S.page === "home" || S.page === "setup" ? "" : publicBanner()}${content}${foot()}</div></main>${mobileNavigation()}</div>${S.dialog ? dialogMarkup() : ""}`;
 }
 function homePage() {
   const { profile, user, limits } = S.me;
@@ -834,7 +878,7 @@ function homePage() {
   let secondaryCta = button("go-profile", "Cập nhật hồ sơ", "btn btn-outline");
 
   if (!profile.profile_complete) {
-    subtitle = "Hoàn thiện thói quen sinh hoạt và tiêu chí ở ghép để mở khóa đề xuất hai chiều.";
+    subtitle = "Điền nhanh nếp sinh hoạt và mức chi trả để hệ thống lọc ra những bạn hợp nhịp nhất.";
     primaryCta = button("go-profile", `Thiết lập hồ sơ ${svg(svgPaths.arrowRight, 15)}`, "btn btn-primary");
     secondaryCta = button("go-discover", "Xem danh sách", "btn btn-outline");
   } else if (!profile.active || expired) {
@@ -958,24 +1002,78 @@ function homePage() {
 }
 
 const listingKinds = { "has-room": "Đã có phòng", "seek-together": "Tìm người cùng thuê" } as const;
+const listingTypeLabels: Record<RoomListingType, string> = {
+  roommate: "Tìm bạn ở ghép",
+  "full-room": "Thuê nguyên phòng",
+  sublease: "Sang nhượng phòng",
+};
+const roomStyleOptions = [
+  "Phòng trọ khép kín",
+  "Chung cư mini",
+  "Căn hộ chung cư",
+  "Nhà nguyên căn",
+  "KTX / Sleepbox",
+] as const;
+const roomAmenityOptions = [
+  "Điều hòa",
+  "Nóng lạnh",
+  "Máy giặt",
+  "Tủ lạnh",
+  "Bếp nấu ăn",
+  "Ban công / Cửa sổ",
+  "Thang máy",
+  "Chỗ để xe",
+  "Khóa vân tay",
+] as const;
+const roomRuleOptions = [
+  "Giờ giấc tự do",
+  "Không chung chủ",
+  "Nấu ăn tự do",
+  "Được nuôi thú cưng",
+  "Hạn chế khách qua đêm",
+] as const;
+const passCategoryLabels: Record<PassCategory, string> = {
+  furniture: "Nội thất (bàn, ghế, tủ)",
+  appliance: "Điện lạnh & Quạt",
+  kitchen: "Đồ bếp",
+  study: "Học tập & Làm việc",
+  decor: "Chăn ga & Đồ phòng",
+  other: "Đồ dùng khác",
+};
+const passConditionLabels: Record<PassCondition, string> = {
+  "like-new": "Như mới (>90%)",
+  good: "Còn tốt (75–90%)",
+  used: "Đã dùng, chạy ổn",
+  free: "Tặng miễn phí",
+};
+const passStatusLabels: Record<PassStatus, string> = {
+  available: "Còn đồ",
+  reserved: "Đang giữ gạch",
+  sold: "Đã pass xong",
+};
 const listingLink = (id: string) => `/?tin=${encodeURIComponent(id)}`;
+const passItemLink = (id: string) => `/?pass-do=${encodeURIComponent(id)}`;
 const listingDate = (value: string) => value.split("-").reverse().join("/");
 
 function publicListingsShell(content: string) {
   return `<main class="public-listings"><header class="public-listings-header">
-    <a class="brand-line" href="/" data-action="go-landing"><span class="brand-symbol">${svg(svgPaths.home, 20)}</span>Roommate<span style="color:var(--brand)">Match</span></a>
-    <div style="display:flex;align-items:center;gap:10px">
+    <a class="brand-line" href="/" data-action="go-landing"><span class="brand-symbol">${svg(svgPaths.home, 19)}</span>Roommate<span style="color:var(--brand)">Match</span></a>
+    <nav style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+      <a href="/?tin=all" data-page="listings" style="font-size:13.5px;font-weight:650;color:${S.page === "listings" || S.page === "listing-detail" ? "var(--forest)" : "var(--text-muted)"}">Tìm trọ &amp; Ở ghép</a>
+      <a href="/?pass-do=all" data-page="pass-market" style="font-size:13.5px;font-weight:650;color:${S.page === "pass-market" || S.page === "pass-detail" ? "var(--forest)" : "var(--text-muted)"}">Chợ Pass đồ</a>
       <a href="/?register=1" data-action="go-register" class="btn btn-primary btn-sm" style="text-decoration:none">Tạo hồ sơ</a>
       ${button("listing-auth", "Đăng nhập", "btn btn-outline btn-sm")}
-    </div>
+    </nav>
     </header>${content}${foot()}</main>`;
 }
 
 function listingFacts(item: RoomListing) {
+  const lt = item.specs?.listing_type ?? "roommate";
+  const priceLabel = lt === "full-room" ? "Tiền phòng/tháng" : "Chi phí mỗi người";
   return `<dl class="listing-facts">
-    <div><dt>Chi phí mỗi người</dt><dd>${money(item.price)}/tháng</dd></div>
+    <div><dt>${priceLabel}</dt><dd>${money(item.price)} <span class="fsmall muted" style="font-weight:500">/ tháng</span></dd></div>
     <div><dt>Khu vực</dt><dd>${esc(item.area)}</dd></div>
-    <div><dt>Số người cần tìm</dt><dd>${item.slots} người</dd></div>
+    <div><dt>${lt === "full-room" ? "Diện tích / Kiểu" : "Số chỗ cần tìm"}</dt><dd>${lt === "full-room" ? esc(item.specs?.area_m2 ? `${item.specs.area_m2} m² · ${item.specs.room_style || "Phòng trọ"}` : (item.specs?.room_style || `${item.slots} người`)) : `${item.slots} người`}</dd></div>
     <div><dt>Dự kiến vào ở</dt><dd>${esc(listingDate(item.move_in))}</dd></div>
     </dl>`;
 }
@@ -983,45 +1081,104 @@ function listingFacts(item: RoomListing) {
 function listingsPage() {
   const filters = S.listingFilters;
   const results = S.listingResults;
-  return `${hdr("TÌM CHỖ Ở GHÉP", "Tin ở ghép", "Tìm chỗ còn trống hoặc tìm người cùng đi thuê.",
-      button("manage-listing", S.me ? "Đăng hoặc quản lý tin" : "Đăng tin ở ghép"))}
+  const typeTabs: Array<[string, string]> = [
+    ["", "Tất cả"],
+    ["roommate", "Tìm bạn ở ghép"],
+    ["full-room", "Thuê nguyên phòng"],
+    ["sublease", "Sang nhượng phòng"],
+  ];
+  return `${hdr("TÌM TRỌ & Ở GHÉP", "Phòng trọ, ở ghép & sang nhượng", "Thông tin chuẩn hóa theo khu vực, chi phí thật và các khoản cần hỏi rõ trước khi xem phòng.",
+      button("manage-listing", S.me ? "Đăng hoặc sửa tin phòng" : "Đăng tin phòng"))}
+    <div class="listing-type-tabs" role="tablist" aria-label="Phân loại tin phòng">
+      ${typeTabs
+        .map(
+          ([val, label]) =>
+            `<button type="button" class="btn ${filters.listing_type === val ? "btn-primary" : "btn-outline"} btn-sm" data-action="filter-listing-type" data-status="${val}">${label}</button>`,
+        )
+        .join("")}
+    </div>
     <form id="listing-filters" class="panel filter-bar-panel listing-filters">
-      <label class="field"><span>Tìm theo tiêu đề hoặc khu vực</span><input type="search" name="q" value="${esc(filters.q)}" maxlength="100" placeholder="Ví dụ: gần PTIT"></label>
-      <label class="field"><span>Loại tin</span><select name="kind"><option value="">Tất cả</option>
+      <label class="field"><span>Tìm theo tiêu đề hoặc khu vực</span><input type="search" name="q" value="${esc(filters.q)}" maxlength="100" placeholder="Ví dụ: Mỗ Lao, gần PTIT, Cầu Giấy"></label>
+      <label class="field"><span>Trạng thái phòng</span><select name="kind"><option value="">Tất cả</option>
       ${Object.entries(listingKinds).map(([key, label]) => `<option value="${key}" ${filters.kind === key ? "selected" : ""}>${label}</option>`).join("")}</select></label>
-      <label class="field"><span>Tối đa mỗi người (đ/tháng)</span><input type="number" min="0" max="30000000" name="max_price" value="${esc(filters.max_price)}" placeholder="Không giới hạn"></label>
-      <button class="btn btn-primary" type="submit">${svg(svgPaths.search, 16)} Tìm tin</button>
+      <label class="field"><span>Tối đa (đ/tháng)</span><input type="number" min="0" max="30000000" name="max_price" value="${esc(filters.max_price)}" placeholder="Không giới hạn"></label>
+      <button class="btn btn-primary" type="submit">${svg(svgPaths.search, 16)} Lọc tin</button>
     </form>
     ${S.listingError ? dataEmpty(svg(svgPaths.alert, 24), "Chưa tải được tin", esc(S.listingError), button("reload-listings", "Thử lại", "btn btn-outline"))
       : S.listingLoading || !results ? skeletonCards(4)
-      : results.listings.length ? `<div class="card-grid listing-grid">${results.listings.map((item) => `<article class="panel listing-card">
-        <span class="chip">${listingKinds[item.kind]}</span><h2><a href="${listingLink(item.id)}" data-action="view-listing" data-id="${esc(item.id)}">${esc(item.title)}</a></h2>
-        ${listingFacts(item)}<a class="btn btn-outline btn-sm" href="${listingLink(item.id)}" data-action="view-listing" data-id="${esc(item.id)}">Xem tin ${svg(svgPaths.arrowRight, 14)}</a>
-      </article>`).join("")}</div>` : dataEmpty(svg(svgPaths.home, 24), "Chưa có tin phù hợp", "Thử tìm ở khu vực khác hoặc bỏ bộ lọc.")}
+      : results.listings.length ? `<div class="card-grid listing-grid">${results.listings.map((item) => {
+        const lt = item.specs?.listing_type ?? "roommate";
+        const missingCount = item.missing_to_ask?.length ?? 0;
+        const est = item.estimated_monthly_total ?? item.price;
+        return `<article class="panel listing-card">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="chip ${lt === "sublease" ? "pending" : lt === "full-room" ? "accepted" : ""}">${listingTypeLabels[lt]}</span>
+            <span class="chip">${listingKinds[item.kind]}</span>
+            ${item.specs?.area_m2 ? `<span class="tiny-tag">${item.specs.area_m2} m²</span>` : ""}
+          </div>
+          <h2><a href="${listingLink(item.id)}" data-action="view-listing" data-id="${esc(item.id)}">${esc(item.title)}</a></h2>
+          ${listingFacts(item)}
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;font-size:12.5px">
+            <span class="muted">Dự kiến gồm phí: <b style="color:var(--forest)">${money(est)}/tháng</b></span>
+            ${missingCount ? `<span class="chip tag-warning">Còn ${missingCount} mục cần hỏi</span>` : `<span class="chip accepted">Đủ thông tin phí</span>`}
+          </div>
+          <a class="btn btn-outline btn-sm" href="${listingLink(item.id)}" data-action="view-listing" data-id="${esc(item.id)}">Xem chi tiết ${svg(svgPaths.arrowRight, 14)}</a>
+        </article>`;
+      }).join("")}</div>` : dataEmpty(svg(svgPaths.home, 24), "Chưa có tin phù hợp", "Thử chọn phân loại khác hoặc nới mức giá tối đa.")}
     ${results && !S.listingLoading && !S.listingError && (filters.offset || results.has_more) ? `<div class="connection-actions listing-pagination">
       ${filters.offset ? button("listing-page", "← Trang trước", "btn btn-outline", 'data-id="-1"') : ""}
       ${results.has_more ? button("listing-page", "Trang tiếp →", "btn btn-outline", 'data-id="1"') : ""}</div>` : ""}`;
 }
 
 function listingDetailPage() {
-  const back = '<a class="btn btn-outline" href="/?tin=all" data-page="listings">← Tất cả tin</a>';
+  const back = '<a class="btn btn-outline" href="/?tin=all" data-page="listings">← Tất cả tin phòng</a>';
   const item = S.listingDetail;
   if (S.listingError) return back + dataEmpty(svg(svgPaths.home, 24), "Không thể mở tin", esc(S.listingError));
   if (!item) return back + `<p role="status">${svg(svgPaths.loader, 15)} Đang mở tin…</p>`;
   const own = S.myListing?.id === item.id;
+  const specs = item.specs;
+  const lt = specs?.listing_type ?? "roommate";
+  const missing = item.missing_to_ask ?? [];
+  const estTotal = item.estimated_monthly_total ?? item.price;
   const warningBanner = (item.risk && (item.risk.level === "medium" || item.risk.level === "high"))
     ? `<div class="alert" style="margin:16px 0;font-size:13px;display:flex;align-items:center;gap:10px">
-        ${svg(svgPaths.alert, 16)} <div><strong>Lưu ý an toàn:</strong> ${esc(item.risk.reasons.join(", "))}. Đừng chuyển tiền trước khi xem phòng và gặp trực tiếp.</div>
+        ${svg(svgPaths.alert, 16)} <div><strong>Lưu ý an toàn:</strong> ${esc(item.risk.reasons.join(", "))}. Tuyệt đối không chuyển tiền cọc trước khi xem phòng và gặp trực tiếp.</div>
       </div>`
     : "";
-  return `${hdr(listingKinds[item.kind], esc(item.title), "Đăng bởi " + esc(item.author), back)}
+
+  const specsSection = `<div class="room-cost-card">
+    <div class="room-cost-head">
+      <div>
+        <span class="fsmall muted">Tổng chi phí dự kiến mỗi tháng (chưa tính điện/nước theo số)</span>
+        <div class="room-cost-total">${money(estTotal)}<span class="fsmall muted" style="font-weight:500">/tháng</span></div>
+      </div>
+      <span class="chip">${listingTypeLabels[lt]}</span>
+    </div>
+    <div class="spec-grid">
+      <div class="spec-cell"><span>Tiền cọc</span><b>${specs?.deposit != null ? money(specs.deposit) : "Chưa ghi rõ"}</b></div>
+      <div class="spec-cell"><span>Giá điện</span><b>${esc(specs?.electric_price || "Chưa ghi rõ")}</b></div>
+      <div class="spec-cell"><span>Tiền nước</span><b>${esc(specs?.water_price || "Chưa ghi rõ")}</b></div>
+      <div class="spec-cell"><span>Phí dịch vụ / mạng</span><b>${specs?.service_fee != null ? money(specs.service_fee) + "/tháng" : "Chưa ghi rõ"}</b></div>
+      <div class="spec-cell"><span>Kiểu phòng &amp; Diện tích</span><b>${esc([specs?.room_style, specs?.area_m2 ? `${specs.area_m2} m²` : ""].filter(Boolean).join(" · ") || "Chưa ghi rõ")}</b></div>
+      <div class="spec-cell"><span>Nhà vệ sinh</span><b>${specs?.private_bathroom === true ? "Khép kín riêng" : specs?.private_bathroom === false ? "Dùng chung" : "Chưa ghi rõ"}</b></div>
+    </div>
+    ${specs?.amenities?.length ? `<div style="margin-top:12px"><span class="fsmall muted">Tiện nghi có sẵn</span><div class="amenity-tags">${specs.amenities.map((a) => `<span class="tiny-tag">${esc(a)}</span>`).join("")}</div></div>` : ""}
+    ${specs?.house_rules?.length ? `<div style="margin-top:10px"><span class="fsmall muted">Quy định nhà</span><div class="amenity-tags">${specs.house_rules.map((r) => `<span class="chip">${esc(r)}</span>`).join("")}</div></div>` : ""}
+    ${missing.length ? `<div class="room-missing-box">
+      <strong>Mục chưa ghi rõ — nhớ hỏi trước khi hẹn xem phòng (${missing.length})</strong>
+      <div class="amenity-tags">${missing.map((m) => `<span class="chip tag-warning">${esc(m)}</span>`).join("")}</div>
+      <div style="margin-top:10px">${button("copy-missing-questions", "Sao chép câu hỏi gửi chủ tin", "btn btn-outline btn-sm")}</div>
+    </div>` : ""}
+  </div>`;
+
+  return `${hdr(`${listingTypeLabels[lt]} · ${listingKinds[item.kind]}`, esc(item.title), "Đăng bởi " + esc(item.author), back)}
     ${warningBanner}
-    <section class="panel listing-detail-panel">${listingFacts(item)}<h2>Thông tin ở ghép</h2>
+    <section class="panel listing-detail-panel">${listingFacts(item)}${specsSection}<h2>Mô tả chi tiết</h2>
       <p class="listing-description">${esc(item.description)}</p>
       <p class="fsmall muted">Cập nhật ${date(item.updated)}</p>
       <div class="connection-actions">${button("share-listing", "Sao chép link", "btn btn-outline")}
       ${own ? button("manage-listing", "Sửa tin") : S.me
-        ? button("invite-listing", S.me.profile.profile_complete ? "Gửi lời mời" : "Hoàn tất hồ sơ để kết nối")
+        ? button("invite-listing", S.me.profile.profile_complete ? "Gửi lời mời kết nối" : "Hoàn tất hồ sơ để kết nối")
         : button("listing-auth", "Đăng nhập để kết nối")}
       ${S.me && !own ? button("report-listing", "Báo cáo tin", "btn btn-outline btn-sm") : ""}</div></section>`;
 }
@@ -1029,26 +1186,60 @@ function listingDetailPage() {
 function myListingPage() {
   if (S.listingError) return dataEmpty(svg(svgPaths.alert, 24), "Chưa tải được tin", esc(S.listingError), button("reload-listings", "Thử lại", "btn btn-outline"));
   if (S.listingLoading) return `<p role="status">${svg(svgPaths.loader, 15)} Đang tải tin của bạn…</p>`;
-  if (!S.me.profile.profile_complete) return dataEmpty(svg(svgPaths.home, 24), "Hoàn tất hồ sơ trước khi đăng", "Sau khi lưu hồ sơ, bạn có thể đăng nhu cầu ở ghép.", button("setup-listing", "Thiết lập hồ sơ"));
+  if (!S.me.profile.profile_complete) return dataEmpty(svg(svgPaths.home, 24), "Hoàn tất hồ sơ trước khi đăng", "Sau khi lưu hồ sơ, bạn có thể đăng tin tìm bạn ở ghép, tìm phòng hoặc sang nhượng.", button("setup-listing", "Thiết lập hồ sơ"));
   const editor = assistantState.listingEditor;
   const current = S.myListing;
   const item = editor?.fields ?? current;
-  return `${hdr("TIN CỦA TÔI", editor ? "Kiểm tra bản nháp từ trợ lý" : current ? "Quản lý tin ở ghép" : "Đăng tin ở ghép",
+  const specs: RoomListingSpecs | undefined = editor ? undefined : current?.specs;
+  const selectedAmenities = new Set(specs?.amenities ?? []);
+  const selectedRules = new Set(specs?.house_rules ?? []);
+  return `${hdr("TIN PHÒNG CỦA TÔI", editor ? "Kiểm tra bản nháp từ trợ lý" : current ? "Quản lý tin phòng & ở ghép" : "Đăng tin phòng / ở ghép",
     editor ? "Bổ sung các mục còn trống và kiểm tra nội dung trước khi xác nhận."
-      : current ? (current.open ? "Tin đang hiển thị công khai." : "Tin hiện đã đóng hoặc hết hạn.") : "Bạn có thể chỉnh sửa hoặc đóng tin sau khi đăng.")}
+      : current ? (current.open ? "Tin đang hiển thị công khai." : "Tin hiện đã đóng hoặc hết hạn.") : "Ghi rõ tiền cọc và điện nước giúp người xem tin tưởng và đỡ mất công hỏi đi hỏi lại.")}
     <form id="listing-form" class="panel listing-detail-panel">
       ${editor ? `<input type="hidden" name="assistant_token" value="${esc(editor.confirmation_token)}">
         <p class="side-note">${editor.replaces_existing ? "Khi đăng, bản nháp sẽ thay nội dung tin hiện có của bạn." : "Bản nháp chưa xuất hiện trên bảng tin."}</p>` : ""}
-      <label class="field"><span>Bạn đang tìm gì?</span><select name="kind" required><option value="">Chọn loại tin</option>
-        ${Object.entries(listingKinds).map(([key, label]) => `<option value="${key}" ${item?.kind === key ? "selected" : ""}>${label}</option>`).join("")}</select></label>
-      <label class="field"><span>Tiêu đề</span><input name="title" required minlength="8" maxlength="100" value="${esc(item?.title)}" placeholder="Ví dụ: Tìm một bạn ở ghép gần PTIT"></label>
+      <div class="setup-fields">
+        <label class="field"><span>Phân loại tin</span><select name="spec_listing_type">
+          ${Object.entries(listingTypeLabels).map(([key, label]) => `<option value="${key}" ${(specs?.listing_type ?? "roommate") === key ? "selected" : ""}>${label}</option>`).join("")}
+        </select></label>
+        <label class="field"><span>Tình trạng chỗ ở</span><select name="kind" required><option value="">Chọn trạng thái</option>
+          ${Object.entries(listingKinds).map(([key, label]) => `<option value="${key}" ${item?.kind === key ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+      </div>
+      <label class="field"><span>Tiêu đề</span><input name="title" required minlength="8" maxlength="100" value="${esc(item?.title)}" placeholder="Ví dụ: Sang nhượng phòng 25m² có ban công ngõ 68 Triều Khúc"></label>
       <div class="setup-fields">
         <label class="field"><span>Khu vực hoặc điểm mốc gần phòng</span><input name="area" required minlength="2" maxlength="80" value="${esc(item?.area ?? (editor ? "" : S.me.profile.area))}"></label>
-        <label class="field"><span>Chi phí mỗi người (đ/tháng)</span><input type="number" name="price" required min="300000" max="30000000" value="${item?.price ?? ""}"></label>
-        <label class="field"><span>Số người cần tìm</span><input type="number" name="slots" required min="1" max="6" value="${item?.slots ?? (editor ? "" : 1)}"></label>
+        <label class="field"><span>Tiền phòng / chi phí mỗi người (đ/tháng)</span><input type="number" name="price" required min="300000" max="30000000" value="${item?.price ?? ""}"></label>
+        <label class="field"><span>Số người cần tìm / sức chứa</span><input type="number" name="slots" required min="1" max="6" value="${item?.slots ?? (editor ? "" : 1)}"></label>
         <label class="field"><span>Ngày dự kiến vào ở</span><input type="date" name="move_in" required value="${esc(item?.move_in)}"></label>
       </div>
-      <label class="field"><span>Mô tả</span><textarea name="description" required minlength="15" maxlength="1200" rows="5" placeholder="Tiện nghi, cách chia điện nước hoặc điều bạn muốn trao đổi">${esc(item?.description)}</textarea></label>
+      <div class="room-cost-card" style="margin:16px 0">
+        <strong style="display:block;margin-bottom:10px;font-size:14px;color:var(--forest)">Chi tiết phòng &amp; Phí phát sinh (giúp người xem biết tổng chi phí thật)</strong>
+        <div class="setup-fields">
+          <label class="field"><span>Tiền cọc (đồng, tùy chọn)</span><input type="number" name="spec_deposit" min="0" max="100000000" step="100000" value="${specs?.deposit ?? ""}" placeholder="Ví dụ: 2000000"></label>
+          <label class="field"><span>Phí dịch vụ / mạng / rác (đ/tháng)</span><input type="number" name="spec_service_fee" min="0" max="10000000" step="10000" value="${specs?.service_fee ?? ""}" placeholder="Ví dụ: 150000"></label>
+          <label class="field"><span>Giá điện</span><input name="spec_electric_price" maxlength="60" value="${esc(specs?.electric_price ?? "")}" placeholder="Ví dụ: 3.800đ/kWh hoặc Giá dân"></label>
+          <label class="field"><span>Giá nước</span><input name="spec_water_price" maxlength="60" value="${esc(specs?.water_price ?? "")}" placeholder="Ví dụ: 100k/người hoặc 28k/m³"></label>
+          <label class="field"><span>Loại hình phòng</span><select name="spec_room_style"><option value="">Chưa chọn</option>
+            ${roomStyleOptions.map((st) => `<option value="${st}" ${specs?.room_style === st ? "selected" : ""}>${st}</option>`).join("")}
+          </select></label>
+          <label class="field"><span>Diện tích (m², tùy chọn)</span><input type="number" name="spec_area_m2" min="6" max="500" value="${specs?.area_m2 ?? ""}" placeholder="Ví dụ: 25"></label>
+          <label class="field"><span>Nhà vệ sinh</span><select name="spec_private_bathroom">
+            <option value="">Chưa rõ</option>
+            <option value="1" ${specs?.private_bathroom === true ? "selected" : ""}>Khép kín riêng</option>
+            <option value="0" ${specs?.private_bathroom === false ? "selected" : ""}>Dùng chung</option>
+          </select></label>
+        </div>
+        <div class="field" style="margin-top:8px">
+          <span>Tiện nghi có sẵn</span>
+          <div class="check-pill-grid">${roomAmenityOptions.map((am) => `<label class="check-pill"><input type="checkbox" name="spec_amenity" value="${esc(am)}" ${selectedAmenities.has(am) ? "checked" : ""}><span>${esc(am)}</span></label>`).join("")}</div>
+        </div>
+        <div class="field" style="margin-bottom:0">
+          <span>Quy định nhà</span>
+          <div class="check-pill-grid">${roomRuleOptions.map((ru) => `<label class="check-pill"><input type="checkbox" name="spec_rule" value="${esc(ru)}" ${selectedRules.has(ru) ? "checked" : ""}><span>${esc(ru)}</span></label>`).join("")}</div>
+        </div>
+      </div>
+      <label class="field"><span>Mô tả</span><textarea name="description" required minlength="15" maxlength="1200" rows="5" placeholder="Tình trạng phòng, đường đi, điều bạn muốn trao đổi thêm...">${esc(item?.description)}</textarea></label>
       <label class="setup-visibility"><input type="checkbox" name="publish" required><span>Tôi đồng ý hiển thị tin và tên của mình công khai trong 30 ngày. Chỉ ghi khu vực, tránh để số điện thoại hoặc địa chỉ chi tiết.</span></label>
       <div class="setup-controls">
         ${editor ? button("assistant-discard-listing", "Bỏ bản nháp", "btn btn-outline")
@@ -1059,14 +1250,226 @@ function myListingPage() {
     </form>`;
 }
 
+function passMarketPage() {
+  const f = S.passFilters;
+  const results = S.passResults;
+  return `${hdr("CHỢ PASS ĐỒ SINH VIÊN", "Pass lại & tìm đồ phòng trọ gần bạn", "Bàn học, quạt, tủ lạnh mini, bếp từ, đệm hay đồ tặng miễn phí quanh Hà Đông, Thanh Xuân, Cầu Giấy. Gặp trực tiếp xem đồ — không cọc mù.",
+      button("manage-pass", S.me ? "Đăng đồ pass / Tin của tôi" : "Đăng đồ pass"))}
+    <form id="pass-filters" class="panel filter-bar-panel">
+      <div class="pass-filters">
+        <label class="field"><span>Tìm món đồ hoặc khu vực</span><input type="search" name="q" value="${esc(f.q)}" maxlength="100" placeholder="Ví dụ: tủ lạnh, bàn học, Mỗ Lao"></label>
+        <label class="field"><span>Danh mục</span><select name="category"><option value="">Tất cả danh mục</option>
+          ${Object.entries(passCategoryLabels).map(([k, v]) => `<option value="${k}" ${f.category === k ? "selected" : ""}>${esc(v)}</option>`).join("")}
+        </select></label>
+        <label class="field"><span>Tình trạng</span><select name="condition"><option value="">Mọi tình trạng</option>
+          ${Object.entries(passConditionLabels).map(([k, v]) => `<option value="${k}" ${f.condition === k ? "selected" : ""}>${esc(v)}</option>`).join("")}
+        </select></label>
+        <label class="field"><span>Giá tối đa (đồng)</span><input type="number" name="max_price" min="0" max="30000000" step="50000" value="${esc(f.max_price)}" placeholder="Không giới hạn"></label>
+        <button class="btn btn-primary" type="submit">${svg(svgPaths.search, 16)} Tìm đồ</button>
+      </div>
+      <div class="filter-toggle-row" style="margin-top:10px">
+        <label class="filter-check"><input type="checkbox" name="free_only" ${f.free_only ? "checked" : ""}><span>Chỉ xem đồ tặng miễn phí (0đ)</span></label>
+      </div>
+    </form>
+    ${S.passError ? dataEmpty(svg(svgPaths.alert, 24), "Chưa tải được danh sách đồ pass", esc(S.passError), button("reload-pass", "Thử lại", "btn btn-outline"))
+      : S.passLoading || !results ? skeletonCards(4)
+      : results.items.length ? `<div class="pass-grid">${results.items.map((item) => {
+        const isFree = item.price === 0 || item.condition === "free";
+        const discountPct = !isFree && item.original_price && item.original_price > item.price
+          ? Math.round((1 - item.price / item.original_price) * 100)
+          : 0;
+        return `<article class="pass-card">
+          <div class="pass-card-top">
+            <span class="chip">${esc(passCategoryLabels[item.category])}</span>
+            <span class="chip ${item.status === "reserved" ? "pending" : isFree ? "accepted" : ""}">${item.status === "reserved" ? "Đang giữ gạch" : esc(passConditionLabels[item.condition])}</span>
+          </div>
+          <h3><a href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}">${esc(item.title)}</a></h3>
+          <div class="pass-price-row">
+            <span class="pass-price-main ${isFree ? "is-free" : ""}">${isFree ? "Tặng miễn phí" : money(item.price)}</span>
+            ${item.original_price && !isFree ? `<span class="pass-price-orig">Mua mới ${money(item.original_price)}</span>` : ""}
+            ${discountPct >= 15 ? `<span class="chip accepted">Tiết kiệm ${discountPct}%</span>` : ""}
+          </div>
+          <div class="pass-meta-line">
+            <span>Khu vực: <b>${esc(item.area)}</b></span>
+            <span>Đăng bởi: <b>${esc(item.author)}</b>${item.author_verified ? ` <span class="verified-tick" title="Đã xác minh sinh viên">${svg(svgPaths.checkCircle, 13)}</span>` : ""}</span>
+          </div>
+          <p class="pass-desc-snippet">${esc(item.description)}</p>
+          <div class="pass-card-foot">
+            <span class="fsmall muted">${ago(item.updated)}</span>
+            <a class="btn btn-outline btn-sm" href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}">Xem &amp; Hỏi mua ${svg(svgPaths.arrowRight, 13)}</a>
+          </div>
+        </article>`;
+      }).join("")}</div>` : dataEmpty(svg(svgPaths.passBag, 26), "Chưa có món đồ phù hợp", "Thử bỏ bớt bộ lọc hoặc đăng món đồ bạn muốn pass lại.", button("manage-pass", "Đăng đồ pass"))}
+    ${results && !S.passLoading && !S.passError && (f.offset || results.has_more) ? `<div class="connection-actions listing-pagination">
+      ${f.offset ? button("pass-page", "← Trang trước", "btn btn-outline", 'data-id="-1"') : ""}
+      ${results.has_more ? button("pass-page", "Trang tiếp →", "btn btn-outline", 'data-id="1"') : ""}</div>` : ""}`;
+}
+
+function passDetailPage() {
+  const back = '<a class="btn btn-outline" href="/?pass-do=all" data-page="pass-market">← Về Chợ Pass đồ</a>';
+  const detail = S.passDetail;
+  if (S.passError) return back + dataEmpty(svg(svgPaths.passBag, 24), "Không thể mở tin pass đồ", esc(S.passError));
+  if (!detail) return back + `<p role="status">${svg(svgPaths.loader, 15)} Đang mở chi tiết món đồ…</p>`;
+  const { item, is_owner } = detail;
+  const isFree = item.price === 0 || item.condition === "free";
+  const discountPct = !isFree && item.original_price && item.original_price > item.price
+    ? Math.round((1 - item.price / item.original_price) * 100)
+    : 0;
+  const warningBanner = item.risk && (item.risk.level === "medium" || item.risk.level === "high")
+    ? `<div class="alert" style="margin:16px 0;font-size:13px;display:flex;align-items:center;gap:10px">
+        ${svg(svgPaths.alert, 16)} <div><strong>Lưu ý an toàn:</strong> ${esc(item.risk.reasons.join(", "))}. Luôn qua kiểm tra đồ trực tiếp trước khi trả tiền.</div>
+      </div>`
+    : "";
+
+  const ownerSection = is_owner
+    ? `<div class="room-cost-card" style="margin-top:16px">
+        <strong style="display:block;margin-bottom:8px;color:var(--forest)">Quản lý trạng thái món đồ</strong>
+        <div class="connection-actions">
+          ${(["available", "reserved", "sold"] as const)
+            .map((st) => button("pass-status", passStatusLabels[st], item.status === st ? "btn btn-primary btn-sm" : "btn btn-outline btn-sm", `data-id="${esc(item.id)}" data-status="${st}"`))
+            .join("")}
+          ${button("delete-pass", "Xóa tin", "btn btn-danger btn-sm", `data-id="${esc(item.id)}"`)}
+        </div>
+        <div style="margin-top:14px">
+          <strong style="display:block;margin-bottom:8px;font-size:14px">Người hỏi mua (${item.inquiries?.length ?? 0})</strong>
+          ${item.inquiries?.length
+            ? item.inquiries.map((inq) => `<div class="pass-inquiry-item">
+                <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:4px">
+                  <b>${esc(inq.sender_name)}</b><span class="fsmall muted">${date(inq.created)}</span>
+                </div>
+                <p style="margin:0;font-size:13.5px">${esc(inq.message)}</p>
+                ${inq.risk ? `<div class="alert" style="margin-top:8px;padding:8px 10px;font-size:12px"><strong>Lưu ý:</strong> ${esc(inq.risk.reasons.join(", "))}</div>` : ""}
+              </div>`).join("")
+            : '<p class="muted fsmall" style="margin:0">Chưa có ai nhắn hỏi món này.</p>'}
+        </div>
+      </div>`
+    : S.me
+      ? `<div class="room-cost-card" style="margin-top:16px">
+          <strong style="display:block;margin-bottom:8px;color:var(--forest)">Hỏi mua hoặc hẹn qua xem đồ</strong>
+          ${item.status === "sold"
+            ? '<p class="muted" style="margin:0">Món đồ này đã được pass xong.</p>'
+            : `<form id="pass-inquire-form">
+                <div class="field" style="margin-bottom:10px">
+                  <label for="pass-inquire-msg">Lời nhắn gửi ${esc(item.author)}</label>
+                  <textarea id="pass-inquire-msg" name="message" rows="3" required minlength="4" maxlength="600" placeholder="Ví dụ: Bạn ơi món này còn không? Chiều mai tầm 18h mình qua xem trực tiếp được không?"></textarea>
+                </div>
+                <button type="submit" class="btn btn-primary btn-sm">Gửi lời nhắn hỏi mua</button>
+              </form>`}
+          ${item.my_inquiries?.length
+            ? `<div style="margin-top:12px"><span class="fsmall muted">Lời nhắn bạn đã gửi:</span>${item.my_inquiries.map((m) => `<div class="pass-inquiry-item" style="margin-top:6px"><p style="margin:0;font-size:13px">${esc(m.message)}</p><small class="muted">${date(m.created)}</small></div>`).join("")}</div>`
+            : ""}
+        </div>`
+      : `<div style="margin-top:16px">${button("pass-auth", "Đăng nhập để nhắn hỏi mua", "btn btn-primary")}</div>`;
+
+  return `${hdr(passCategoryLabels[item.category], esc(item.title), `Đăng bởi ${esc(item.author)} · ${esc(item.area)}`, back)}
+    ${warningBanner}
+    <section class="panel listing-detail-panel">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        <span class="chip ${item.status === "available" ? "accepted" : item.status === "reserved" ? "pending" : "declined"}">${passStatusLabels[item.status]}</span>
+        <span class="chip">${passConditionLabels[item.condition]}</span>
+      </div>
+      <div class="pass-price-row" style="margin-bottom:14px">
+        <span class="pass-price-main ${isFree ? "is-free" : ""}" style="font-size:24px">${isFree ? "Tặng miễn phí" : money(item.price)}</span>
+        ${item.original_price && !isFree ? `<span class="pass-price-orig">Giá mua mới: ${money(item.original_price)}</span>` : ""}
+        ${discountPct >= 15 ? `<span class="chip accepted">Tiết kiệm ${discountPct}%</span>` : ""}
+      </div>
+      <dl class="listing-facts">
+        <div><dt>Khu vực lấy đồ</dt><dd>${esc(item.area)}</dd></div>
+        <div><dt>Ghi chú nhận đồ</dt><dd>${esc(item.pickup_note || "Hẹn xem và lấy trực tiếp")}</dd></div>
+      </dl>
+      <h2>Mô tả món đồ</h2>
+      <p class="listing-description">${esc(item.description)}</p>
+      <div class="pass-safety-note">
+        <strong>An toàn khi nhận đồ pass:</strong> Hẹn kiểm tra trực tiếp tại phòng hoặc nơi công cộng rồi mới thanh toán; không chuyển khoản đặt cọc trước khi thấy đồ thật.
+      </div>
+      <p class="fsmall muted">Cập nhật ${date(item.updated)}</p>
+      <div class="connection-actions" style="margin-top:12px">
+        ${button("share-pass", "Sao chép link", "btn btn-outline btn-sm")}
+        ${S.me && !is_owner ? button("report-pass", "Báo cáo tin", "btn btn-outline btn-sm") : ""}
+      </div>
+      ${ownerSection}
+    </section>`;
+}
+
+function myPassPage() {
+  const items = S.myPassItems ?? [];
+  const helper = S.passHelperResult;
+  return `${hdr("ĐỒ PASS CỦA TÔI", "Đăng đồ chuyển trọ & quản lý tin", "Nhượng lại đồ cũ cho sinh viên quanh khu vực đỡ phí, lại nhanh gọn trước ngày trả phòng.",
+      '<a class="btn btn-outline" href="/?pass-do=all" data-page="pass-market">← Chợ Pass đồ</a>')}
+    <section class="panel listing-detail-panel">
+      <h2 style="margin-top:0">Đăng món đồ cần pass hoặc tặng</h2>
+      <form id="pass-create-form">
+        <div class="setup-fields">
+          <label class="field"><span>Tên món đồ</span><input name="title" required minlength="4" maxlength="100" placeholder="Ví dụ: Bàn học gỗ thông 1m2, Tủ lạnh mini 90L..."></label>
+          <label class="field"><span>Danh mục</span><select name="category" required>
+            ${Object.entries(passCategoryLabels).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}
+          </select></label>
+          <label class="field"><span>Tình trạng</span><select name="condition" required>
+            ${Object.entries(passConditionLabels).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}
+          </select></label>
+          <label class="field"><span>Giá mua mới (đồng, tùy chọn)</span><input type="number" name="original_price" min="10000" max="100000000" step="50000" placeholder="Ví dụ: 900000"></label>
+          <label class="field"><span>Giá muốn pass (đồng, để 0 nếu tặng)</span><input type="number" name="price" required min="0" max="30000000" step="10000" placeholder="Ví dụ: 350000"></label>
+          <label class="field"><span>Số tháng đã dùng (tùy chọn)</span><input type="number" name="months_used" min="0" max="120" placeholder="Ví dụ: 8"></label>
+        </div>
+        <div class="pass-helper-box">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <div>
+              <strong style="font-size:13.5px;color:var(--ai-strong)">Chưa biết để giá bao nhiêu cho dễ bay?</strong>
+              <p class="fsmall muted" style="margin:2px 0 0">Nhập tên món, tình trạng và giá mua mới (nếu nhớ), hệ thống sẽ gợi ý khoảng giá pass hợp lý và viết nháp mô tả gọn gàng.</p>
+            </div>
+            <button type="button" class="btn btn-ai btn-sm" data-action="run-pass-helper" ${S.passHelperLoading ? "disabled" : ""}>
+              ${S.passHelperLoading ? "Đang tính..." : "Gợi ý giá & mô tả"}
+            </button>
+          </div>
+          ${helper ? `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--ai-border);font-size:13px">
+            <div><b>Khoảng giá đề xuất:</b> ${helper.suggested_max === 0 ? "Tặng miễn phí (0đ)" : `${money(helper.suggested_min)} – ${money(helper.suggested_max)}`}</div>
+            <div class="fsmall muted" style="margin-top:3px">${esc(helper.tip)}</div>
+          </div>` : ""}
+        </div>
+        <div class="setup-fields">
+          <label class="field"><span>Khu vực nhận đồ</span><input name="area" required minlength="2" maxlength="80" value="${esc(S.me?.profile.area || "Hà Đông")}" placeholder="Ví dụ: Mỗ Lao, Hà Đông"></label>
+          <label class="field"><span>Ghi chú giờ lấy / vận chuyển</span><input name="pickup_note" maxlength="160" placeholder="Ví dụ: Tầng 3 có thang máy, xem sau 18h"></label>
+        </div>
+        <label class="field"><span>Mô tả thực tế</span><textarea name="description" required minlength="10" maxlength="1000" rows="4" placeholder="Ghi rõ kích thước, độ mới, khuyết điểm nhỏ (nếu có) để người mua yên tâm..."></textarea></label>
+        <div class="setup-controls">
+          <button type="submit" class="btn btn-primary">Đăng lên Chợ Pass đồ</button>
+        </div>
+      </form>
+    </section>
+    <div class="sectionline"><h2>Tin pass đồ của bạn (${items.length})</h2></div>
+    ${S.passLoading ? skeletonCards(2) : items.length
+      ? `<div class="pass-grid">${items.map((item) => `<article class="pass-card">
+          <div class="pass-card-top">
+            <span class="chip ${item.status === "available" ? "accepted" : item.status === "reserved" ? "pending" : "declined"}">${passStatusLabels[item.status]}</span>
+            <span class="fsmall muted">${item.inquiry_count ?? 0} lời hỏi mua</span>
+          </div>
+          <h3><a href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}">${esc(item.title)}</a></h3>
+          <div class="pass-price-main ${item.price === 0 ? "is-free" : ""}">${item.price === 0 ? "Tặng miễn phí" : money(item.price)}</div>
+          <div class="connection-actions" style="margin-top:auto">
+            <a class="btn btn-outline btn-sm" href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}">Mở &amp; xem tin hỏi</a>
+            ${item.status !== "sold" ? button("pass-status", "Đánh dấu đã pass", "btn btn-outline btn-sm", `data-id="${esc(item.id)}" data-status="sold"`) : ""}
+            ${button("delete-pass", "Xóa", "btn btn-danger btn-sm", `data-id="${esc(item.id)}"`)}
+          </div>
+        </article>`).join("")}</div>`
+      : dataEmpty(svg(svgPaths.passBag, 24), "Bạn chưa đăng món đồ nào", "Có đồ không mang theo khi chuyển phòng? Đăng lên cho các bạn sinh viên quanh khu nhé.")}`;
+}
+
 function isPublicListingPage(page: Page) {
-  return page === "listings" || page === "listing-detail";
+  return page === "listings" || page === "listing-detail" || page === "pass-market" || page === "pass-detail";
 }
 
 function listingPageFromUrl(): Page | null {
   const path = location.pathname.replace(/\/+$/, "").toLowerCase();
   if (path === "/tin-o-ghep") return "listings";
-  const value = new URLSearchParams(location.search).get("tin");
+  if (path === "/pass-do") return "pass-market";
+  const params = new URLSearchParams(location.search);
+  const passVal = params.get("pass-do");
+  if (passVal === "all") return "pass-market";
+  if (passVal && /^[a-z0-9-]{1,64}$/i.test(passVal)) {
+    S.passId = passVal;
+    return "pass-detail";
+  }
+  const value = params.get("tin");
   if (value === "all") return "listings";
   if (!value || !/^[a-z0-9-]{1,64}$/i.test(value)) return null;
   S.listingId = value;
@@ -1087,6 +1490,7 @@ function navigateToPublic(
   const before = url.href;
   url.pathname = "/";
   url.searchParams.delete("tin");
+  url.searchParams.delete("pass-do");
   url.searchParams.delete("auth");
   url.searchParams.delete("register");
   url.searchParams.delete("quyen-rieng-tu");
@@ -1105,6 +1509,14 @@ function navigateToPublic(
 
 function afterAuthentication(): Page {
   if (!S.me.profile.profile_complete) return "setup";
+  if (S.passReturn) {
+    const dest = S.passReturn;
+    S.passReturn = null;
+    if (dest === "manage") return "my-pass";
+    if (dest === "all") return "pass-market";
+    S.passId = dest;
+    return "pass-detail";
+  }
   if (!S.listingReturn) return "home";
   const destination = S.listingReturn;
   S.listingReturn = null;
@@ -1363,10 +1775,10 @@ function aiBadgeAndStyle(fieldKey: string) {
   }
 
   if (hasValue) {
-    const label = source === "model" ? "✦ AI" : "Gợi ý theo quy tắc";
-    const titleAttr = quote ? `title="Trích dẫn: ${esc(quote)}"` : `title="${label}"`;
+    const label = source === "model" ? "Tự điền" : "Điền theo mẫu";
+    const titleAttr = quote ? `title="Trích từ câu: ${esc(quote)}"` : `title="${label}"`;
     return {
-      style: "background:var(--ai-surface);border-color:var(--ai-border);box-shadow:0 0 0 2px rgba(99,85,216,0.12);",
+      style: "background:var(--ai-surface);border-color:var(--ai-border);",
       chip: `<span class="chip ${source === "model" ? "chip-ai" : "chip-rule"} ai-evidence-chip" style="cursor:help;margin-left:6px" ${titleAttr} data-evidence="${esc(quote)}">${label}</span>`,
       evidence: quote,
     };
@@ -1381,33 +1793,33 @@ function aiBadgeAndStyle(fieldKey: string) {
 
 function aiExtractPanel() {
   const removedNotice = S.aiExtractRemoved.length
-    ? `<div class="alert" style="background:var(--brand-surface);border-color:var(--brand-border);color:var(--brand-strong);margin:12px 0;font-size:13px">Đã ẩn số điện thoại trước khi gửi cho AI (${esc(S.aiExtractRemoved.join(", "))}).</div>`
+    ? `<div class="alert" style="background:var(--brand-surface);border-color:var(--brand-border);color:var(--brand-strong);margin:12px 0;font-size:13px">Đã ẩn thông tin liên hệ trước khi đọc tin (${esc(S.aiExtractRemoved.join(", "))}).</div>`
     : "";
   const errorNotice = S.aiExtractError
     ? `<div class="alert danger" role="alert" style="margin:12px 0;font-size:13px">${esc(S.aiExtractError)}</div>`
     : "";
   const successNotice = S.aiExtracted
-    ? `<div class="alert good" style="margin:12px 0;font-size:13px">✓ Đã điền sẵn các thông tin tìm được (${S.aiExtractSource === "model" ? "✦ AI" : "Gợi ý theo quy tắc"}). Ô có màu tím nhạt là do AI điền, hover hoặc bấm vào chip để xem trích dẫn gốc. Bạn hãy kiểm tra lại và bấm Lưu.</div>`
+    ? `<div class="alert good" style="margin:12px 0;font-size:13px">Đã điền sẵn các mục tìm thấy (${S.aiExtractSource === "model" ? "hỗ trợ tự động" : "theo quy tắc"}). Bấm vào nhãn cạnh từng ô để xem câu gốc đã trích, sau đó kiểm tra lại và bấm Lưu.</div>`
     : "";
 
   return `<section class="panel panel-ai" style="margin-bottom:20px">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-      <h3 style="margin:0;font-size:17.5px;color:var(--ai-strong);display:flex;align-items:center;gap:8px"><span style="color:var(--ai);line-height:1">${svg(svgPaths.spark, 18)}</span> Để AI điền giúp</h3>
+      <h3 style="margin:0;font-size:17px;color:var(--forest)">Dán tin đăng cũ để điền nhanh hồ sơ</h3>
     </div>
-    <p class="muted fsmall" style="margin-top:0;line-height:1.6">Dán bài đăng bạn từng tìm phòng trên nhóm Facebook, Zalo hoặc tự mô tả ngắn bằng lời của bạn. AI sẽ phân tích để điền sẵn vào hồ sơ.</p>
+    <p class="muted fsmall" style="margin-top:0;line-height:1.6">Nếu bạn từng đăng tìm bạn ở ghép trên nhóm Facebook, Zalo, dán vào đây để hệ thống bóc tách sẵn khu vực, ngân sách và thói quen — đỡ phải gõ lại từng ô.</p>
     <div class="field">
-      <textarea id="ai-extract-text" rows="3" maxlength="1500" placeholder="Ví dụ: Tìm bạn nữ ở ghép khu vực Mỗ Lao, Hà Đông. Ngân sách tầm 1.5 - 2tr/tháng, có thể chuyển vào ngay. Mình không hút thuốc, có nuôi 1 bé mèo ngoan, tính sạch sẽ gọn gàng, ngủ trước 23h. Bạn nào thấy hợp nhắn mình nhé!">${esc(S.aiExtractText)}</textarea>
+      <textarea id="ai-extract-text" rows="3" maxlength="1500" placeholder="Ví dụ: Tìm bạn nữ ở ghép khu vực Mỗ Lao, Hà Đông. Ngân sách tầm 1.5 - 2tr/tháng, có thể chuyển vào ngay. Mình không hút thuốc, có nuôi 1 bé mèo ngoan, tính sạch sẽ gọn gàng, ngủ trước 23h.">${esc(S.aiExtractText)}</textarea>
     </div>
     <label class="consent-check-label" style="margin:10px 0 14px">
       <input type="checkbox" id="ai-extract-consent" ${S.aiExtractConsent ? "checked" : ""}>
-      <span>Gửi đoạn văn đã ẩn số điện thoại, email, link cho AI để phân tích</span>
+      <span>Cho phép bóc tách tự động sau khi đã ẩn số điện thoại, email và đường dẫn</span>
     </label>
     ${removedNotice}
     ${errorNotice}
     ${successNotice}
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <button type="button" class="btn btn-ai btn-sm" data-action="extract-profile" ${S.aiExtractLoading ? "disabled" : ""}>
-        ${S.aiExtractLoading ? `${svg(svgPaths.loader, 14)} Đang phân tích…` : `${svg(svgPaths.spark, 14)} AI điền giúp`}
+        ${S.aiExtractLoading ? `${svg(svgPaths.loader, 14)} Đang đọc tin…` : "Tự điền vào biểu mẫu"}
       </button>
       ${S.aiExtracted ? button("clear-ai-extract", "Xóa gợi ý", "btn btn-outline btn-sm") : ""}
     </div>
@@ -1465,24 +1877,66 @@ function lifestyleDraftSummaryHtml() {
       .join("");
 }
 
+function consistencyHintsHtml(p: Profile) {
+  const warnings = checkProfileConsistency(p, S.lifestyleDraft);
+  if (!warnings.length) return "";
+  return `<div class="consistency-box" role="status">
+    <strong>Kiểm tra nhanh độ nhất quán (không chặn lưu)</strong>
+    <ul>${warnings.map((w) => `<li>${esc(w.message)}</li>`).join("")}</ul>
+  </div>`;
+}
+
 function lifestyleQuestions() {
-  return `<p class="muted">Hãy hình dung bạn sắp ở chung. Chọn cách bạn thực sự muốn áp dụng.
-    Nếu chưa chắc, bạn có thể để lại để trao đổi sau.</p>
+  const groupsHtml = scenarioGroups
+    .map((group) => {
+      const items = scenarios.filter((s) => s.group === group.id);
+      const answeredInGroup = items.filter((s) => (S.lifestyleDraft[s.id] ?? 0) >= 1).length;
+      return `<section class="scenario-group-block">
+        <div class="scenario-group-head">
+          <div>
+            <h3>${esc(group.title)}</h3>
+            <p>${esc(group.subtitle)}</p>
+          </div>
+          <span class="chip ${answeredInGroup === items.length ? "accepted" : ""}">${answeredInGroup}/${items.length} câu</span>
+        </div>
+        <div class="scenario-cards-grid">
+          ${items
+            .map((s) => {
+              const picked = S.lifestyleDraft[s.id] ?? 0;
+              return `<article class="scenario-card ${picked ? "is-answered" : ""}">
+                <div class="scenario-card-top">
+                  <span class="scenario-card-topic">${esc(s.topic)}</span>
+                  ${picked ? `<button type="button" class="scenario-card-clear" data-action="clear-scenario" data-id="${s.id}">Để bàn sau</button>` : `<span class="fsmall muted">Tùy chọn</span>`}
+                </div>
+                <p class="scenario-card-prompt">${esc(s.prompt)}</p>
+                <div class="scenario-options-list">
+                  ${s.options
+                    .map(
+                      (opt, idx) => `<label class="scenario-option-pill ${picked === idx + 1 ? "is-picked" : ""}">
+                        <input type="radio" name="scenario-${s.id}" data-scenario="${s.id}" value="${idx + 1}" ${picked === idx + 1 ? "checked" : ""}>
+                        <span>${esc(opt)}</span>
+                      </label>`,
+                    )
+                    .join("")}
+                </div>
+              </article>`;
+            })
+            .join("")}
+        </div>
+      </section>`;
+    })
+    .join("");
+
+  return `<p class="muted">16 tình huống đời thực hay gây lệch pha nhất khi ở trọ Hà Nội — từ điều hòa mùa nóng, đèn ngủ, người yêu ghé phòng đến cách nhắc tiền. Chọn điều bạn thấy hợp lý nhất; câu nào chưa rõ cứ bỏ qua để bàn sau.</p>
     <div class="lifestyle-impact-banner">
       <div class="lifestyle-impact-grid">
-        <div class="lifestyle-impact-card"><strong>+${SCORE_WEIGHTS.lifestyle}/90 điểm Khám phá</strong>Tác động trực tiếp đến điểm xếp hạng tổng khi tìm bạn ở ghép.</div>
-        <div class="lifestyle-impact-card"><strong>Hiển thị chủ đề cần bàn</strong>Thẻ &amp; trang Chi tiết liệt kê sẵn điểm dễ lệch nhau trước khi hai bạn dọn vào.</div>
-        <div class="lifestyle-impact-card"><strong>Nền cho Thử sống chung trước</strong>Giúp AI &amp; phần mô phỏng trong Chat chọn đúng tình huống cần thống nhất trước.</div>
+        <div class="lifestyle-impact-card"><strong>+${SCORE_WEIGHTS.lifestyle}/90 điểm Khám phá</strong>Giúp phân biệt hai người cùng ngủ đúng giờ nhưng khác hẳn cách sống.</div>
+        <div class="lifestyle-impact-card"><strong>Lọc sớm điểm dễ cấn</strong>Chỉ ra những chủ đề hai bên khác lựa chọn trước khi xuống tiền cọc.</div>
+        <div class="lifestyle-impact-card"><strong>Giữ riêng từng đáp án</strong>Người khác chỉ thấy số câu hợp và chủ đề cần bàn, không thấy từng lựa chọn riêng.</div>
       </div>
       <div id="lifestyle-live-preview" class="lifestyle-live-preview">${lifestyleDraftSummaryHtml()}</div>
     </div>
-    <p class="fsmall muted">Người khác chỉ thấy số câu trùng và chủ đề cần bàn, không thấy từng câu trả lời riêng của bạn.</p>
-    <div class="lifestyle-scenarios-grid">
-    ${scenarios.map(({ id, topic, prompt, options }, i) => `<label class="field match-scenario">
-      <span class="eyebrow">${i + 1}. ${topic}</span><strong>${prompt}</strong>
-      <select data-scenario="${id}"><option value="">Chưa rõ, muốn trao đổi sau</option>
-      ${answerOptions(options, S.lifestyleDraft[id] ?? 0)}</select></label>`).join("")}
-    </div>`;
+    <div class="scenario-groups-stack">${groupsHtml}</div>`;
 }
 
 const setupTitles = ["Nơi bạn muốn ở", "Cách bạn sinh hoạt", "Người ở cùng", "Tình huống ở chung", "Giới thiệu và lưu"];
@@ -1544,7 +1998,8 @@ function setupPage() {
     <label class="field"><span>Giới tính (tùy chọn)</span>${choice("gender", p.gender, ["Không công khai", "Nam", "Nữ", "Khác"])}</label>
     <label class="field"><span>Ưu tiên bạn cùng phòng</span>${choice("preferred_gender", p.preferred_gender, ["Không quan trọng", "Nam", "Nữ", "Khác"])}</label></div>
     <label class="field"><span>Giới thiệu ngắn (tùy chọn)</span><textarea name="bio" rows="3" maxlength="600" placeholder="Điều gì giúp bạn cảm thấy thoải mái khi ở chung?">${esc(p.bio)}</textarea></label>
-    ${button("open-ai", "✦ Gợi ý lời giới thiệu", "btn btn-outline btn-sm", 'data-status="bio"')}
+    ${button("open-ai", "Gợi ý đoạn giới thiệu", "btn btn-outline btn-sm", 'data-status="bio"')}
+    <div id="setup-consistency-slot">${consistencyHintsHtml(p)}</div>
     <fieldset class="setup-checks"><legend>Điều kiện ở chung</legend>
     ${([["smoking", "Tôi có hút thuốc"], ["no_smoking", "Tôi muốn ở cùng người không hút thuốc"], ["pets", "Tôi đang nuôi thú cưng"], ["no_pets", "Tôi muốn ở cùng người không nuôi thú cưng"]] as const)
       .map(([key, label]) => `<label><input type="checkbox" name="${key}" ${p[key] ? "checked" : ""}> ${label}</label>`).join("")}</fieldset>
@@ -1766,7 +2221,7 @@ function profilePage() {
           </section>
           <section class="panel">
             <div class="sectionline" style="margin:0 0 14px"><h2>Giới thiệu &amp; Ranh giới nhanh</h2></div>
-            <div class="field"><label>Giới thiệu ngắn (không ghi số điện thoại)</label><textarea name="bio" maxlength="600" rows="4" placeholder="Mình tìm bạn ở ghép lâu dài...">${esc(p.bio || "")}</textarea><div style="margin-top:8px">${button("open-ai", "✦ Viết giới thiệu", "btn btn-outline btn-sm ai-trigger", `data-status="bio"`)}</div></div>
+            <div class="field"><label>Giới thiệu ngắn (không ghi số điện thoại)</label><textarea name="bio" maxlength="600" rows="4" placeholder="Mình tìm bạn ở ghép lâu dài...">${esc(p.bio || "")}</textarea><div style="margin-top:8px">${button("open-ai", "Gợi ý đoạn giới thiệu", "btn btn-outline btn-sm ai-trigger", `data-status="bio"`)}</div></div>
             <div class="profile-switches">
               <label class="switch-label"><span>Không muốn ở cùng người hút thuốc</span><input type="checkbox" name="no_smoking" ${p.no_smoking ? "checked" : ""}></label>
               <label class="switch-label"><span>Tôi có hút thuốc</span><input type="checkbox" name="smoking" ${p.smoking ? "checked" : ""}></label>
@@ -1813,6 +2268,7 @@ function profilePage() {
         <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "verification"}" data-action="switch-profile-tab" data-tab="verification">Xác minh giấy tờ</button>
       </div>
     </div>
+    ${tab !== "verification" ? `<div id="profile-consistency-slot">${consistencyHintsHtml(p)}</div>` : ""}
     ${bodyHtml}`;
 }
 
@@ -1973,18 +2429,18 @@ function simulationPanel(other: string) {
     return `<section class="panel simulation-card chat-sim-cta" style="margin-top:20px">
       <div style="flex:1;min-width:240px">
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-          <span class="chip chip-ai">${svg(svgPaths.spark, 13)} Trải nghiệm mới</span>
-          <span class="fsmall muted">Khoảng 3 phút</span>
+          <span class="chip chip-ai">Thử trước khi đặt cọc</span>
+          <span class="fsmall muted">3 tình huống · khoảng 3 phút</span>
         </div>
-        <h3 style="margin:0 0 6px;color:var(--brand-strong);font-size:18px;letter-spacing:-0.4px">
-          🎭 Thử sống chung trước – 3 tình huống, khoảng 3 phút
+        <h3 style="margin:0 0 6px;color:var(--forest);font-size:18px;font-family:var(--font-display)">
+          Thử sống chung trước với ${esc(other)}
         </h3>
         <p class="muted fsmall" style="margin:0;line-height:1.6">
-          AI tự động phân tích độ lệch thói quen giữa bạn và ${esc(other)} để chọn 3 tình huống dễ bất đồng nhất (giờ giấc, việc nhà, chi phí...). Cả hai cùng đưa ra cách xử lý để AI hòa giải và tìm tiếng nói chung trước khi dọn vào ở ghép.
+          Hệ thống chọn đúng 3 chủ đề hai bạn dễ lệch nhau nhất (giờ ngủ, điều hòa, dọn dẹp, khách...). Mỗi người trả lời riêng, rồi cùng xem điểm chung và cách dung hòa cụ thể.
         </p>
       </div>
       <div style="align-self:center">
-        ${button("start-sim", "✦ Bắt đầu ngay", "btn btn-primary", `data-id="${S.chatId}" ${S.simStarting ? "disabled" : ""}`)}
+        ${button("start-sim", "Bắt đầu thử", "btn btn-primary", `data-id="${S.chatId}" ${S.simStarting ? "disabled" : ""}`)}
       </div>
     </section>`;
   }
@@ -2059,7 +2515,7 @@ function simulationPanel(other: string) {
             <span class="chip" style="background:var(--brand);color:#fff;font-weight:700">Mô phỏng đang mở</span>
             <span class="fsmall muted">Lần ${simState.count}/3</span>
           </div>
-          <h3 style="margin:6px 0 2px;font-size:18px;letter-spacing:-0.4px">🎭 Thử sống chung trước với ${esc(other)}</h3>
+          <h3 style="margin:6px 0 2px;font-size:18px;font-family:var(--font-display)">Thử sống chung trước với ${esc(other)}</h3>
           <p class="muted fsmall" style="margin:0">Chọn cách bạn muốn xử lý. Câu trả lời của ${esc(other)} được ẩn cho đến khi cả hai cùng nộp.</p>
         </div>
         <div>${otherNotif}</div>
@@ -2079,35 +2535,35 @@ function simulationPanel(other: string) {
   const otherAns = simState.other_answer || [];
   const sourceBadge =
     sim.source === "model"
-      ? `<span class="chip chip-ai">✦ AI</span>`
-      : `<span class="chip chip-rule">Gợi ý theo quy tắc</span>`;
+      ? `<span class="chip chip-ai">Gợi ý tự động</span>`
+      : `<span class="chip chip-rule">Theo quy tắc</span>`;
 
   const agreedHtml =
     result?.agreed && result.agreed.length > 0
       ? result.agreed
           .map((t) => `<div style="margin-bottom:6px"><b>✓ ${esc(t)}</b></div>`)
           .join("")
-      : `<p class="muted fsmall" style="margin:0">Chưa có chủ đề nào hoàn toàn trùng phương án. Hãy xem gợi ý dung hòa bên dưới!</p>`;
+      : `<p class="muted fsmall" style="margin:0">Chưa có chủ đề nào hoàn toàn trùng phương án. Xem đề xuất dung hòa ở cột bên cạnh.</p>`;
 
   const differencesHtml =
     result?.differences && result.differences.length > 0
       ? result.differences
           .map(
             (d) =>
-              `<div style="margin-bottom:8px"><b>⚡ ${esc(d.topic)}:</b> <span class="fsmall" style="display:block;margin-top:2px">${esc(d.summary)}</span></div>`,
+              `<div style="margin-bottom:8px"><b>${esc(d.topic)}:</b> <span class="fsmall" style="display:block;margin-top:2px">${esc(d.summary)}</span></div>`,
           )
           .join("")
-      : `<p class="muted fsmall" style="margin:0">Hai bạn có quan điểm rất ăn ý trong các tình huống thử nghiệm!</p>`;
+      : `<p class="muted fsmall" style="margin:0">Hai bạn có lựa chọn khá trùng nhịp trong cả 3 tình huống.</p>`;
 
   const compromisesHtml =
     result?.compromises && result.compromises.length > 0
       ? result.compromises
           .map(
             (c) =>
-              `<div style="margin-bottom:10px"><div style="font-weight:700;margin-bottom:2px">✦ ${esc(c.topic)}</div><div class="fsmall" style="line-height:1.5">${esc(c.proposal)}</div></div>`,
+              `<div style="margin-bottom:10px"><div style="font-weight:700;margin-bottom:2px">${esc(c.topic)}</div><div class="fsmall" style="line-height:1.5">${esc(c.proposal)}</div></div>`,
           )
           .join("")
-      : `<p class="muted fsmall" style="margin:0">Hai bạn đã thống nhất đầy đủ các tình huống.</p>`;
+      : `<p class="muted fsmall" style="margin:0">Hai bạn đã thống nhất đủ cả 3 tình huống.</p>`;
 
   const sideBySideHtml = items
     .map((it, idx) => {
@@ -2156,38 +2612,32 @@ function simulationPanel(other: string) {
           ${sourceBadge}
           <span class="fsmall muted">Lần ${simState.count}/3</span>
         </div>
-        <h3 style="margin:6px 0 2px;font-size:18px;letter-spacing:-0.4px">🎭 Kết quả thử sống chung · Hòa giải AI</h3>
-        <p class="muted fsmall" style="margin:0">Đối chiếu quan điểm và đề xuất dung hòa cụ thể cho bạn và ${esc(other)}.</p>
+        <h3 style="margin:6px 0 2px;font-size:18px;font-family:var(--font-display)">Kết quả thử sống chung</h3>
+        <p class="muted fsmall" style="margin:0">Tóm tắt điểm đã khớp và gợi ý cách dung hòa cụ thể cho bạn và ${esc(other)}.</p>
       </div>
       <div>
         ${simState.can_redo ? button("redo-sim", `Làm lại mô phỏng (${simState.count}/3)`, "btn btn-outline btn-sm", `data-id="${S.chatId}" ${S.simStarting ? "disabled" : ""}`) : ""}
       </div>
     </div>
 
-    <!-- Ba khối: Đồng ý (xanh) - Khác biệt (vàng) - Gợi ý dung hòa (✦ AI) -->
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-bottom:18px">
-      <!-- Khối 1: Hai bạn đã đồng ý -->
       <div class="sim-block-agree">
         <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:14px;margin-bottom:8px">
-          <span>✓</span><span>Hai bạn đã đồng ý</span>
+          <span>Hai bạn đã đồng ý</span>
         </div>
         ${agreedHtml}
       </div>
 
-      <!-- Khối 2: Khác biệt cần bàn -->
       <div class="sim-block-discuss">
         <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:14px;margin-bottom:8px">
-          <span>⚡</span><span>Khác biệt cần bàn</span>
+          <span>Điểm cần bàn thêm</span>
         </div>
         ${differencesHtml}
       </div>
 
-      <!-- Khối 3: Gợi ý dung hòa (✦ AI) -->
       <div class="sim-block-ai">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px">
-          <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:14px">
-            <span>✦</span><span>Gợi ý dung hòa</span>
-          </div>
+          <div style="font-weight:700;font-size:14px">Đề xuất dung hòa</div>
           ${sourceBadge}
         </div>
         ${compromisesHtml}
@@ -2200,10 +2650,10 @@ function simulationPanel(other: string) {
     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;flex-wrap:wrap;border-top:1px solid var(--border);padding-top:14px">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <button class="btn btn-primary" data-action="generate-agreement" data-id="${S.chatId}" ${S.agreementGenerating ? "disabled" : ""}>
-          ${S.agreementGenerating ? "Đang soạn thảo..." : S.agreement?.doc ? "📜 Cập nhật thỏa thuận từ kết quả này" : "📜 Tạo thỏa thuận từ kết quả này"}
+          ${S.agreementGenerating ? "Đang soạn thảo..." : S.agreement?.doc ? "Cập nhật thỏa thuận từ kết quả này" : "Tạo thỏa thuận từ kết quả này"}
         </button>
         <button type="button" class="btn btn-outline" data-action="send-sim-to-chat" data-id="${S.chatId}">
-          💬 Gửi tóm tắt vào Chat
+          Gửi tóm tắt vào trò chuyện
         </button>
       </div>
       <span class="fsmall muted">Đồng thuận ${result?.agreed?.length ?? 0}/${items.length} · Cần bàn ${result?.differences?.length ?? 0}/${items.length}${!simState.can_redo && simState.count >= 3 ? " · Đã hết 3 lượt mô phỏng" : ""}</span>
@@ -2300,16 +2750,16 @@ function agreementPanel(other: string) {
   const ag = S.agreement;
 
   if (!ag || !ag.doc) {
-    return `<section class="panel agreement-card" style="margin-top:16px;border:1.5px solid #cbd5e1;border-radius:18px;padding:20px;background:#ffffff">
+    return `<section class="panel agreement-card" style="margin-top:16px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
         <div>
-          <div class="eyebrow" style="color:#4f46e5;font-weight:700">CAM KẾT RÕ RÀNG · AN TÂM Ở GHÉP</div>
-          <h3 style="margin:4px 0 2px;font-size:18px;letter-spacing:-0.3px">📜 Thỏa thuận sống chung</h3>
-          <p class="muted fsmall" style="margin:0">Soạn thảo các quy ước sinh hoạt cụ thể (chia tiền điện nước, hạn đóng tiền, dọn dẹp, giờ yên tĩnh, khách qua đêm).</p>
+          <div class="eyebrow">QUY ƯỚC RÕ RÀNG TRƯỚC KHI Ở CHUNG</div>
+          <h3 style="margin:4px 0 2px;font-size:18px;font-family:var(--font-display)">Thỏa thuận sống chung</h3>
+          <p class="muted fsmall" style="margin:0">Ghi rõ các nguyên tắc thực tế: chia điện nước, hạn đóng tiền, lịch dọn dẹp, giờ yên tĩnh, khách qua đêm.</p>
         </div>
         <div>
           <button class="btn btn-primary btn-sm" data-action="generate-agreement" data-id="${S.chatId}" ${S.agreementGenerating ? "disabled" : ""}>
-            ${S.agreementGenerating ? "Đang soạn thảo..." : "📜 Soạn thỏa thuận sống chung"}
+            ${S.agreementGenerating ? "Đang soạn thảo..." : "Soạn thỏa thuận sống chung"}
           </button>
         </div>
       </div>
@@ -2323,19 +2773,19 @@ function agreementPanel(other: string) {
     .map((c: AgreementClause, idx: number) => {
       const isEditing = S.agreementEditingIdx === idx;
       if (isEditing) {
-        return `<div class="panel" style="margin-bottom:12px;background:#f8fafc;border:1.5px solid #6366f1;border-radius:14px;padding:16px">
-          <div style="font-weight:700;color:#4338ca;margin-bottom:10px;font-size:14px">Chỉnh sửa điều khoản #${idx + 1}</div>
+        return `<div class="panel" style="margin-bottom:12px;background:var(--surface-soft);border:1.5px solid var(--forest);border-radius:12px;padding:16px">
+          <div style="font-weight:700;color:var(--forest);margin-bottom:10px;font-size:14px">Chỉnh sửa điều khoản #${idx + 1}</div>
           <div style="margin-bottom:8px">
             <label class="fsmall muted" style="display:block;margin-bottom:3px">Chủ đề:</label>
-            <input type="text" id="edit-clause-topic" value="${esc(c.topic)}" maxlength="50" style="width:100%;font-size:13px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px">
+            <input type="text" id="edit-clause-topic" value="${esc(c.topic)}" maxlength="50">
           </div>
           <div style="margin-bottom:8px">
             <label class="fsmall muted" style="display:block;margin-bottom:3px">Tiêu đề điều khoản (≤ 160 ký tự):</label>
-            <input type="text" id="edit-clause-clause" value="${esc(c.clause)}" maxlength="160" style="width:100%;font-size:13px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px">
+            <input type="text" id="edit-clause-clause" value="${esc(c.clause)}" maxlength="160">
           </div>
           <div style="margin-bottom:12px">
             <label class="fsmall muted" style="display:block;margin-bottom:3px">Chi tiết cụ thể & đo lường được (≤ 200 ký tự):</label>
-            <textarea id="edit-clause-detail" maxlength="200" rows="3" style="width:100%;font-size:13px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px">${esc(c.detail)}</textarea>
+            <textarea id="edit-clause-detail" maxlength="200" rows="3">${esc(c.detail)}</textarea>
           </div>
           <div style="display:flex;gap:8px">
             <button class="btn btn-primary btn-sm" data-action="save-clause" data-idx="${idx}">Lưu thay đổi</button>
@@ -2346,7 +2796,7 @@ function agreementPanel(other: string) {
 
       let sourceBadge = `<span class="chip chip-rule">Mẫu</span>`;
       if (c.source === "model") {
-        sourceBadge = `<span class="chip chip-ai">✦ AI</span>`;
+        sourceBadge = `<span class="chip chip-ai">Đề xuất</span>`;
       } else if (c.source === "user") {
         sourceBadge = `<span class="chip tag-warning">Bạn sửa</span>`;
       }
@@ -2397,16 +2847,16 @@ function agreementPanel(other: string) {
           <span class="chip" style="background:var(--brand-surface);color:var(--brand);font-weight:700">Phiên bản ${doc.version}</span>
           ${ag.is_effective ? `<span class="chip accepted" style="font-weight:700">✓ Đã có hiệu lực – Phiên bản ${doc.version}</span>` : ""}
         </div>
-        <h3 style="margin:6px 0 2px;font-size:18px;letter-spacing:-0.3px">📜 Thỏa thuận sống chung</h3>
+        <h3 style="margin:6px 0 2px;font-size:18px;font-family:var(--font-display)">Thỏa thuận sống chung</h3>
         <p class="muted fsmall" style="margin:0">
-          Chữ ký: <b>Bạn:</b> ${ag.my_signature ? "✓ Đã ký" : "Chưa ký"} · <b>${esc(ag.other_name)}:</b> ${ag.other_signature ? "✓ Đã ký" : "Chưa ký"}
+          Chữ ký: <b>Bạn:</b> ${ag.my_signature ? "Đã ký" : "Chưa ký"} · <b>${esc(ag.other_name)}:</b> ${ag.other_signature ? "Đã ký" : "Chưa ký"}
         </p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        ${!ag.my_signature ? `<button class="btn btn-primary btn-sm" data-action="sign-agreement" data-version="${doc.version}" ${S.agreementSigning ? "disabled" : ""}>${S.agreementSigning ? "Đang ký..." : "✍️ Ký thỏa thuận"}</button>` : ""}
-        <button class="btn btn-outline btn-sm" data-action="print-agreement">🖨️ In / Lưu PDF</button>
-        ${!S.agreementAdding ? `<button class="btn btn-outline btn-sm" data-action="add-clause-form">＋ Thêm điều khoản</button>` : ""}
-        <button class="btn btn-ghost btn-sm" data-action="generate-agreement" data-id="${S.chatId}" title="Soạn thảo lại từ đầu">🔄 Soạn lại</button>
+        ${!ag.my_signature ? `<button class="btn btn-primary btn-sm" data-action="sign-agreement" data-version="${doc.version}" ${S.agreementSigning ? "disabled" : ""}>${S.agreementSigning ? "Đang ký..." : "Ký thỏa thuận"}</button>` : ""}
+        <button class="btn btn-outline btn-sm" data-action="print-agreement">In / Lưu PDF</button>
+        ${!S.agreementAdding ? `<button class="btn btn-outline btn-sm" data-action="add-clause-form">+ Thêm điều khoản</button>` : ""}
+        <button class="btn btn-ghost btn-sm" data-action="generate-agreement" data-id="${S.chatId}" title="Soạn thảo lại từ đầu">Soạn lại</button>
       </div>
     </div>
 
@@ -2514,12 +2964,12 @@ function chatPage() {
             .join("")}</div>`
         : ""
     }
-    ${chat.can_message && S.chatId && !messages ? `<div class="chat-assistance">${button("open-ai", "✦ Soạn lời mở đầu", "btn btn-outline btn-sm", `data-status="starter" data-id="${S.chatId}"`)}</div>` : ""}
-    ${chat.can_message ? button("assistant-compose-message", "✦ Soạn tin với trợ lý", "btn btn-outline btn-sm", `data-id="${esc(S.chatId)}"`) : ""}
+    ${chat.can_message && S.chatId && !messages ? `<div class="chat-assistance">${button("open-ai", "Gợi ý lời mở đầu", "btn btn-outline btn-sm", `data-status="starter" data-id="${S.chatId}"`)}</div>` : ""}
+    ${chat.can_message ? button("assistant-compose-message", "Nhờ trợ lý soạn tin", "btn btn-outline btn-sm", `data-id="${esc(S.chatId)}"`) : ""}
     ${form}</div>
     ${chat.can_message && S.chatId ? `<section class="panel viewing-prep"><div><h3>Chuẩn bị đi xem phòng</h3>
     <p class="muted fsmall">Lấy danh sách câu hỏi về chi phí, đặt cọc và thói quen để trao đổi khi gặp.</p></div>
-    ${button("open-ai", S.viewingQuestions.has(S.chatId) ? "Xem lại câu hỏi" : "✦ Gợi ý câu hỏi", "btn btn-outline btn-sm", `data-status="questions" data-id="${S.chatId}"`)}</section>` : ""}
+    ${button("open-ai", S.viewingQuestions.has(S.chatId) ? "Xem lại câu hỏi" : "Gợi ý câu hỏi xem phòng", "btn btn-outline btn-sm", `data-status="questions" data-id="${S.chatId}"`)}</section>` : ""}
     ${chat.can_message && S.chatId ? `<div id="simulation-panel">${simulationPanel(other)}</div>` : ""}${chat.can_message && S.chatId ? agreementPanel(other) : ""}${meetingPanel(chat)}${newHouse}`;
 }
 function housePage() {
@@ -2909,7 +3359,7 @@ function adminPage() {
           const reasons = Array.isArray(x.reasons)
             ? x.reasons.join(", ")
             : String(x.reasons);
-          return `<div class="list-row"><div><div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">${levelBadge} <b>${kindLabel}</b> <span class="fsmall muted">Nguồn: ${x.source === "model" ? "✦ AI" : x.source === "rules" ? "Quy tắc" : esc(x.source)}</span></div><div class="fsmall" style="color:#b91c1c;margin-bottom:4px"><strong>Lý do:</strong> ${esc(reasons)}</div>${x.content_preview ? `<div class="fsmall" style="background:#f8fafc;padding:6px 10px;border-radius:6px;margin:4px 0;white-space:pre-wrap">${esc(x.content_preview)}</div>` : ""}<div class="fsmall muted">${x.author_name ? `Người gửi: ${esc(x.author_name)} · ` : ""}${date(x.created)}</div></div><div class="admin-actions">${button("admin-review-risk", "Đã xem", "btn btn-outline btn-sm", `data-id="${esc(x.id)}"`)}</div></div>`;
+          return `<div class="list-row"><div><div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">${levelBadge} <b>${kindLabel}</b> <span class="fsmall muted">Nguồn: ${x.source === "model" ? "Hệ thống gợi ý" : x.source === "rules" ? "Quy tắc" : esc(x.source)}</span></div><div class="fsmall" style="color:#b91c1c;margin-bottom:4px"><strong>Lý do:</strong> ${esc(reasons)}</div>${x.content_preview ? `<div class="fsmall" style="background:#f8fafc;padding:6px 10px;border-radius:6px;margin:4px 0;white-space:pre-wrap">${esc(x.content_preview)}</div>` : ""}<div class="fsmall muted">${x.author_name ? `Người gửi: ${esc(x.author_name)} · ` : ""}${date(x.created)}</div></div><div class="admin-actions">${button("admin-review-risk", "Đã xem", "btn btn-outline btn-sm", `data-id="${esc(x.id)}"`)}</div></div>`;
         }),
       );
       break;
@@ -3072,8 +3522,8 @@ function dialogMarkup() {
     const spec = planById(d.plan || "advance");
     content = `<div class="dialog-header"><div><h2>Yêu cầu nâng cấp gói ${esc(spec.name)}</h2><p class="muted fsmall">Giá đề xuất ${money(spec.price)} · Hiệu lực ${esc(spec.validity)}. Bước này không phát sinh thanh toán.</p></div>${close}</div><form id="plan-form"><div class="alert">Đừng chuyển khoản cho người lạ. Chỉ thực hiện thanh toán khi có thông báo và thông tin xác minh chính thức từ nhóm vận hành.</div><div class="field" style="margin-top:15px"><label>Room Credit muốn áp dụng (số dư ${money(S.me.user.credits)})</label><input name="credit_to_apply" type="number" min="0" step="1000" max="${Math.min(S.me.user.credits, spec.price)}" value="0"></div><div class="field"><label>Ghi chú / nhu cầu</label><textarea name="note" rows="3" maxlength="600" placeholder="Tôi muốn nâng cấp cho đợt tìm bạn ở ghép này..."></textarea></div><footer>${button("close-dialog", "Hủy", "btn btn-outline")}<button class="btn btn-primary" type="submit">Gửi yêu cầu</button></footer></form>`;
   }
-  if (d.type === "report" || d.type === "report-listing")
-    content = `<div class="dialog-header"><div><h2>${d.type === "report-listing" ? "Báo cáo tin ở ghép" : "Báo cáo hồ sơ"}</h2><p class="fsmall muted">Mô tả cụ thể hành vi để quản trị viên xem xét.</p></div>${close}</div><form id="report-form"><div class="field"><label>Lý do báo cáo (ít nhất 10 ký tự)</label><textarea name="reason" required minlength="10" maxlength="400" rows="4" placeholder="Ví dụ: Hồ sơ đăng sai thông tin, yêu cầu đặt cọc qua tài khoản lạ..."></textarea></div><footer>${button("close-dialog", "Hủy", "btn btn-outline")}<button type="submit" class="btn btn-primary">Gửi báo cáo</button></footer></form>`;
+  if (d.type === "report" || d.type === "report-listing" || d.type === "report-pass")
+    content = `<div class="dialog-header"><div><h2>${d.type === "report-listing" ? "Báo cáo tin phòng" : d.type === "report-pass" ? "Báo cáo tin pass đồ" : "Báo cáo hồ sơ"}</h2><p class="fsmall muted">Mô tả cụ thể hành vi để quản trị viên xem xét.</p></div>${close}</div><form id="report-form"><div class="field"><label>Lý do báo cáo (ít nhất 10 ký tự)</label><textarea name="reason" required minlength="10" maxlength="400" rows="4" placeholder="Ví dụ: Đăng sai thông tin, đòi chuyển cọc trước khi xem..."></textarea></div><footer>${button("close-dialog", "Hủy", "btn btn-outline")}<button type="submit" class="btn btn-primary">Gửi báo cáo</button></footer></form>`;
   if (d.type === "ticket")
     content = `<div class="dialog-header"><div><h2>Gửi yêu cầu hỗ trợ</h2><p class="fsmall muted">Đội vận hành sẽ phản hồi trong ứng dụng.</p></div>${close}</div><form id="ticket-form"><div class="field"><label>Chủ đề</label><select name="category"><option value="matching">Tìm bạn ở ghép</option><option value="technical">Lỗi kỹ thuật</option><option value="billing">Gói dịch vụ / Room Credit</option><option value="safety">An toàn và tài khoản</option><option value="other">Khác</option></select></div><div class="field"><label>Tiêu đề</label><input name="title" required minlength="5" maxlength="100" placeholder="Không thấy hồ sơ phù hợp"></div><div class="field"><label>Mô tả vấn đề</label><textarea name="body" required minlength="15" maxlength="1500" rows="5" placeholder="Nêu vấn đề bạn gặp và kết quả mong muốn..."></textarea></div><footer>${button("close-dialog", "Hủy", "btn btn-outline")}<button type="submit" class="btn btn-primary">Gửi yêu cầu</button></footer></form>`;
   if (d.type === "link-google") {
@@ -3590,6 +4040,7 @@ function publicLandingHandlers() {
   return {
     onAuth: (mode: "login" | "register") => navigateToPublic("auth", mode),
     onListings: () => navigate("listings"),
+    onPassMarket: () => navigate("pass-market"),
     onPrivacy: () => navigateToPublic("privacy"),
     onHome: () => navigateToPublic("landing"),
   };
@@ -3624,6 +4075,15 @@ function render() {
       break;
     case "my-listing":
       content = myListingPage();
+      break;
+    case "pass-market":
+      content = passMarketPage();
+      break;
+    case "pass-detail":
+      content = passDetailPage();
+      break;
+    case "my-pass":
+      content = myPassPage();
       break;
     case "home":
       content = homePage();
@@ -3754,8 +4214,12 @@ async function loadChat(id: string) {
 
 async function loadPage(page: Page) {
   try {
-    if (isPublicListingPage(page) || page === "my-listing") {
+    if (page === "listings" || page === "listing-detail" || page === "my-listing") {
       await loadListingPage(page);
+      return;
+    }
+    if (page === "pass-market" || page === "pass-detail" || page === "my-pass") {
+      await loadPassPage(page);
       return;
     }
     if (page === "discover") await loadDiscover();
@@ -3841,8 +4305,8 @@ async function loadListingPage(page: Page) {
   render();
   try {
     if (page === "listings") {
-      const { kind, q, max_price, offset } = S.listingFilters;
-      const params = new URLSearchParams({ kind, q, offset: String(offset) });
+      const { kind, listing_type, q, max_price, offset } = S.listingFilters;
+      const params = new URLSearchParams({ kind, listing_type, q, offset: String(offset) });
       if (max_price) params.set("max_price", max_price);
       const result = await api<NonNullable<ViewState["listingResults"]>>(`/listings?${params}`);
       if (current()) S.listingResults = result;
@@ -3862,6 +4326,47 @@ async function loadListingPage(page: Page) {
   } finally {
     if (current()) {
       S.listingLoading = false;
+      render();
+    }
+  }
+}
+
+let passRequest = 0;
+async function loadPassPage(page: Page) {
+  const request = ++passRequest;
+  const current = () => request === passRequest && page === S.page;
+  S.passLoading = true;
+  S.passError = "";
+  if (page === "pass-detail") S.passDetail = null;
+  render();
+  try {
+    if (page === "pass-market") {
+      const { category, condition, area, q, max_price, free_only, offset } = S.passFilters;
+      const params = new URLSearchParams({
+        category,
+        condition,
+        area,
+        q,
+        offset: String(offset),
+      });
+      if (max_price) params.set("max_price", max_price);
+      if (free_only) params.set("free_only", "1");
+      const result = await api<ApiResponses["/pass-items"]>(`/pass-items?${params}`);
+      if (current()) S.passResults = result;
+    } else if (page === "pass-detail" && S.passId) {
+      const result = await api<ApiResponses["/pass-item"]>(
+        `/pass-items/${encodeURIComponent(S.passId)}`,
+      );
+      if (current()) S.passDetail = result;
+    } else if (page === "my-pass" && S.me) {
+      const result = await api<ApiResponses["/pass-items/mine"]>("/pass-items/mine");
+      if (current()) S.myPassItems = result.items;
+    }
+  } catch (error) {
+    if (current()) S.passError = error instanceof Error ? error.message : "Vui lòng thử lại.";
+  } finally {
+    if (current()) {
+      S.passLoading = false;
       render();
     }
   }
@@ -4096,6 +4601,112 @@ async function perform(action: string, el: HTMLElement) {
       if (tab === "verification" && !S.verification) void loadPage("profile");
       return;
     }
+    if (action === "clear-scenario" && id) {
+      const sc = scenarios.find((s) => s.id === id);
+      if (sc) {
+        delete S.lifestyleDraft[sc.id];
+        render();
+        syncProfileProgressUi();
+      }
+      return;
+    }
+    if (action === "filter-listing-type") {
+      S.listingFilters.listing_type = kind || "";
+      S.listingFilters.offset = 0;
+      return loadListingPage("listings");
+    }
+    if (action === "copy-missing-questions" && S.listingDetail?.missing_to_ask?.length) {
+      const lines = [
+        `Chào bạn, mình quan tâm tin "${S.listingDetail.title}". Cho mình hỏi thêm vài mục còn thiếu trước khi qua xem phòng nhé:`,
+        ...S.listingDetail.missing_to_ask.map((m, idx) => `${idx + 1}. ${m} cụ thể thế nào ạ?`),
+      ].join("\n");
+      await navigator.clipboard.writeText(lines);
+      notify("Đã sao chép danh sách câu hỏi gửi chủ tin.");
+      return;
+    }
+    if (action === "view-pass" && id) {
+      S.passId = id;
+      return navigate("pass-detail");
+    }
+    if (action === "pass-auth" || (action === "manage-pass" && !S.me)) {
+      S.passReturn = action === "manage-pass" ? "manage" : S.page === "pass-detail" ? S.passId : "all";
+      return navigateToPublic("auth", "login");
+    }
+    if (action === "manage-pass") return navigate("my-pass");
+    if (action === "reload-pass") return loadPassPage(S.page);
+    if (action === "pass-page") {
+      S.passFilters.offset = Math.max(0, S.passFilters.offset + Number(id) * 24);
+      window.scrollTo({ top: 0, behavior: "instant" });
+      return loadPassPage("pass-market");
+    }
+    if (action === "share-pass" && S.passId) {
+      await navigator.clipboard.writeText(new URL(passItemLink(S.passId), location.origin).href);
+      notify("Đã sao chép link món đồ pass.");
+      return;
+    }
+    if (action === "report-pass" && S.passId) {
+      S.dialog = { type: "report-pass", id: S.passId };
+      render();
+      return;
+    }
+    if (action === "pass-status" && id && kind) {
+      await send(`/pass-items/${encodeURIComponent(id)}`, { status: kind }, "PUT");
+      notify(`Đã cập nhật trạng thái: ${passStatusLabels[kind as PassStatus] || kind}.`);
+      return loadPassPage(S.page);
+    }
+    if (action === "delete-pass" && id) {
+      if (!confirm("Xóa tin pass đồ này?")) return;
+      await api(`/pass-items/${encodeURIComponent(id)}`, { method: "DELETE" });
+      notify("Đã xóa tin pass đồ.");
+      return navigate(S.page === "pass-detail" ? "pass-market" : "my-pass");
+    }
+    if (action === "run-pass-helper") {
+      const form = $<HTMLFormElement>("#pass-create-form");
+      if (!form) return;
+      const d = formValues(form);
+      if (!d.title?.trim() || d.title.trim().length < 3) {
+        return notify("Hãy nhập tên món đồ (ít nhất 3 ký tự) trước khi gợi ý.", true);
+      }
+      S.passHelperLoading = true;
+      render();
+      try {
+        const res = await send<ApiResponses["/ai/pass-helper"]>("/ai/pass-helper", {
+          title: d.title,
+          category: d.category,
+          condition: d.condition,
+          original_price: d.original_price ? Number(d.original_price) : null,
+          months_used: d.months_used ? Number(d.months_used) : null,
+          area: d.area || "",
+          consent: true,
+        });
+        S.passHelperResult = res;
+        S.passHelperLoading = false;
+        render();
+        const freshForm = $<HTMLFormElement>("#pass-create-form");
+        if (freshForm) {
+          const setVal = (sel: string, val: string) => {
+            const elInput = freshForm.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(sel);
+            if (elInput) elInput.value = val;
+          };
+          setVal('[name="title"]', d.title);
+          setVal('[name="category"]', d.category);
+          setVal('[name="condition"]', d.condition);
+          if (d.original_price) setVal('[name="original_price"]', d.original_price);
+          if (d.months_used) setVal('[name="months_used"]', d.months_used);
+          if (d.area) setVal('[name="area"]', d.area);
+          if (d.pickup_note) setVal('[name="pickup_note"]', d.pickup_note);
+          const midPrice = Math.round(((res.suggested_min + res.suggested_max) / 2) / 10000) * 10000;
+          setVal('[name="price"]', String(midPrice));
+          setVal('[name="description"]', res.description);
+        }
+        notify("Đã gợi ý khoảng giá pass và điền sẵn mô tả. Bạn có thể chỉnh sửa lại trước khi đăng.");
+      } catch (err) {
+        S.passHelperLoading = false;
+        render();
+        notify(err instanceof Error ? err.message : "Chưa gợi ý được lúc này.", true);
+      }
+      return;
+    }
     if (action === "view-listing" && id) {
       S.listingId = id;
       return navigate("listing-detail");
@@ -4213,6 +4824,10 @@ async function perform(action: string, el: HTMLElement) {
       S.chatDrafts.clear();
       S.viewingQuestions.clear();
       S.savedProfiles = null;
+      S.myPassItems = null;
+      S.passDetail = null;
+      S.passHelperResult = null;
+      S.passReturn = null;
       S.chat = null;
       S.invites = null;
       S.verification = null;
@@ -4658,16 +5273,16 @@ async function perform(action: string, el: HTMLElement) {
     if (action === "send-sim-to-chat") {
       const res = S.simulation?.simulation?.result;
       if (!S.chatId || !res || S.sendingChats.has(S.chatId)) return;
-      const parts: string[] = ["🎭 Tóm tắt kết quả Thử sống chung trước:"];
+      const parts: string[] = ["Tóm tắt kết quả Thử sống chung trước:"];
       if (res.agreed.length) {
-        parts.push(`✓ Đồng thuận (${res.agreed.length}): ${res.agreed.join("; ")}`);
+        parts.push(`• Đồng thuận (${res.agreed.length}): ${res.agreed.join("; ")}`);
       }
       if (res.differences.length) {
-        parts.push(`⚡ Cần thống nhất (${res.differences.length}): ${res.differences.map((d) => d.topic).join(", ")}`);
+        parts.push(`• Cần thống nhất (${res.differences.length}): ${res.differences.map((d) => d.topic).join(", ")}`);
       }
       if (res.compromises.length) {
         parts.push(
-          `✦ Gợi ý dung hòa: ${res.compromises
+          `→ Gợi ý dung hòa: ${res.compromises
             .slice(0, 2)
             .map((c) => `${c.topic} — ${c.proposal}`)
             .join(" | ")}`,
@@ -5058,8 +5673,49 @@ async function submit(form: HTMLFormElement) {
   const f = form.id;
   try {
     if (f === "listing-filters") {
-      S.listingFilters = { kind: data.kind, q: data.q.trim(), max_price: data.max_price, offset: 0 };
+      S.listingFilters = {
+        ...S.listingFilters,
+        kind: data.kind,
+        q: data.q.trim(),
+        max_price: data.max_price,
+        offset: 0,
+      };
       return await loadListingPage("listings");
+    }
+    if (f === "pass-filters") {
+      S.passFilters = {
+        category: data.category || "",
+        condition: data.condition || "",
+        area: "",
+        q: (data.q || "").trim(),
+        max_price: data.max_price || "",
+        free_only: Boolean(data.free_only),
+        offset: 0,
+      };
+      return await loadPassPage("pass-market");
+    }
+    if (f === "pass-create-form") {
+      const res = await send<{ ok: true; id: string }>("/pass-items", {
+        title: data.title,
+        category: data.category,
+        condition: data.condition,
+        price: data.condition === "free" ? 0 : Number(data.price || 0),
+        original_price: data.original_price ? Number(data.original_price) : null,
+        area: data.area,
+        pickup_note: data.pickup_note || "",
+        description: data.description,
+      });
+      S.passHelperResult = null;
+      S.passId = res.id;
+      notify("Đã đăng món đồ lên Chợ Pass đồ.");
+      return navigate("pass-detail");
+    }
+    if (f === "pass-inquire-form" && S.passId) {
+      await send(`/pass-items/${encodeURIComponent(S.passId)}/inquire`, {
+        message: data.message,
+      });
+      notify("Đã gửi lời nhắn hỏi mua cho người đăng.");
+      return await loadPassPage("pass-detail");
     }
     if (f === "listing-form") {
       const submitButton = form.querySelector<HTMLButtonElement>('button[type="submit"]');
@@ -5074,7 +5730,30 @@ async function submit(form: HTMLFormElement) {
           notify("Biểu mẫu đã thay đổi. Vui lòng mở lại bản nháp.", true);
           return;
         }
-        const input = { ...data, publish: Boolean(data.publish) };
+        const amenities = Array.from(
+          form.querySelectorAll<HTMLInputElement>('input[name="spec_amenity"]:checked'),
+        ).map((el) => el.value);
+        const houseRules = Array.from(
+          form.querySelectorAll<HTMLInputElement>('input[name="spec_rule"]:checked'),
+        ).map((el) => el.value);
+        const specs: RoomListingSpecs = {
+          listing_type: (data.spec_listing_type || "roommate") as RoomListingType,
+          deposit: data.spec_deposit ? Number(data.spec_deposit) : null,
+          electric_price: (data.spec_electric_price || "").trim(),
+          water_price: (data.spec_water_price || "").trim(),
+          service_fee: data.spec_service_fee ? Number(data.spec_service_fee) : null,
+          area_m2: data.spec_area_m2 ? Number(data.spec_area_m2) : null,
+          room_style: (data.spec_room_style || "").trim(),
+          private_bathroom:
+            data.spec_private_bathroom === "1"
+              ? true
+              : data.spec_private_bathroom === "0"
+                ? false
+                : null,
+          amenities,
+          house_rules: houseRules,
+        };
+        const input = { ...data, specs, publish: Boolean(data.publish) };
         const item = editor
           ? await send<ApiResponses["/assistant/confirm-listing"]>("/assistant/confirm-listing",
               { ...input, confirmation_token: editor.confirmation_token })
@@ -5085,12 +5764,12 @@ async function submit(form: HTMLFormElement) {
           if (message) {
             message.listingDraft = undefined;
             message.publishedListingId = item.id;
-            message.text = "Tin ở ghép đã được đăng công khai.";
+            message.text = "Tin phòng đã được đăng công khai.";
           }
           state.listingEditor = undefined;
         }
         S.listingId = item.id;
-        notify("Tin ở ghép đã được đăng. Bạn có thể sao chép link để chia sẻ.");
+        notify("Tin phòng đã được đăng. Bạn có thể sao chép link để chia sẻ.");
         return navigate("listing-detail");
       } finally {
         if (submitButton) submitButton.disabled = false;
@@ -5427,9 +6106,13 @@ async function submit(form: HTMLFormElement) {
       return;
     }
     if (f === "report-form") {
-      const listing = S.dialog.type === "report-listing";
-      await send(listing ? `/listings/${encodeURIComponent(S.dialog.id)}/report` : "/reports",
-        { user_id: S.dialog.id, reason: data.reason });
+      const endpoint =
+        S.dialog.type === "report-listing"
+          ? `/listings/${encodeURIComponent(S.dialog.id)}/report`
+          : S.dialog.type === "report-pass"
+            ? `/pass-items/${encodeURIComponent(S.dialog.id)}/report`
+            : "/reports";
+      await send(endpoint, { user_id: S.dialog.id, reason: data.reason });
       S.dialog = null;
       render();
       notify("Đã tiếp nhận báo cáo.");
@@ -5495,6 +6178,8 @@ function syncProfileProgressUi() {
     panelChip.className = `chip ${lifestyleAnswered >= 5 ? "accepted" : ""}`;
   }
   if (livePreview) livePreview.innerHTML = lifestyleDraftSummaryHtml();
+  const consistencySlot = $("#profile-consistency-slot") || $("#setup-consistency-slot");
+  if (consistencySlot) consistencySlot.innerHTML = consistencyHintsHtml(S.profileDraft);
 }
 
 document.addEventListener("click", async (e) => {
@@ -5563,6 +6248,27 @@ document.addEventListener("change", (e) => {
     }
     return;
   }
+  if (control instanceof HTMLInputElement && control.form?.id === "pass-filters" && control.name === "free_only") {
+    const data = formValues(control.form);
+    S.passFilters = {
+      category: data.category,
+      condition: data.condition,
+      area: "",
+      q: data.q.trim(),
+      max_price: data.max_price,
+      free_only: control.checked,
+      offset: 0,
+    };
+    void loadPassPage("pass-market");
+    return;
+  }
+  if (control instanceof HTMLSelectElement && control.form?.id === "pass-create-form" && control.name === "condition") {
+    const priceInput = control.form.querySelector<HTMLInputElement>('input[name="price"]');
+    if (priceInput && control.value === "free") {
+      priceInput.value = "0";
+    }
+    return;
+  }
   const p = S.profileDraft;
   if (!p || !(control instanceof HTMLInputElement || control instanceof HTMLSelectElement)) return;
   if (control.form?.id === "profile-form") {
@@ -5572,6 +6278,14 @@ document.addEventListener("change", (e) => {
   if (scenario) {
     if (control.value) S.lifestyleDraft[scenario.id] = Number(control.value);
     else delete S.lifestyleDraft[scenario.id];
+    const card = control.closest(".scenario-card");
+    if (card) {
+      card.classList.toggle("is-answered", Boolean(control.value));
+      card.querySelectorAll(".scenario-option-pill").forEach((pill) => {
+        const radio = pill.querySelector<HTMLInputElement>("input[type=radio]");
+        pill.classList.toggle("is-picked", Boolean(radio?.checked));
+      });
+    }
     syncProfileProgressUi();
     return;
   }

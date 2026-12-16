@@ -1721,6 +1721,63 @@
           }
         }
       }
+    },
+    "/api/pass-items": {
+      "get": {
+        "tags": ["Pass đồ"],
+        "summary": "Danh sách đồ pass công khai",
+        "responses": { "200": { "description": "Successful Response" } }
+      },
+      "post": {
+        "tags": ["Pass đồ"],
+        "summary": "Đăng món đồ cần pass hoặc tặng",
+        "responses": { "200": { "description": "Successful Response" } }
+      }
+    },
+    "/api/pass-items/mine": {
+      "get": {
+        "tags": ["Pass đồ"],
+        "summary": "Danh sách tin pass đồ của tôi kèm lời hỏi mua",
+        "responses": { "200": { "description": "Successful Response" } }
+      }
+    },
+    "/api/pass-items/{id}": {
+      "get": {
+        "tags": ["Pass đồ"],
+        "summary": "Chi tiết món đồ pass",
+        "responses": { "200": { "description": "Successful Response" } }
+      },
+      "put": {
+        "tags": ["Pass đồ"],
+        "summary": "Cập nhật nội dung hoặc trạng thái món đồ pass",
+        "responses": { "200": { "description": "Successful Response" } }
+      },
+      "delete": {
+        "tags": ["Pass đồ"],
+        "summary": "Xóa tin pass đồ",
+        "responses": { "200": { "description": "Successful Response" } }
+      }
+    },
+    "/api/pass-items/{id}/inquire": {
+      "post": {
+        "tags": ["Pass đồ"],
+        "summary": "Gửi lời nhắn hỏi mua hoặc hẹn xem đồ",
+        "responses": { "200": { "description": "Successful Response" } }
+      }
+    },
+    "/api/pass-items/{id}/report": {
+      "post": {
+        "tags": ["Pass đồ"],
+        "summary": "Báo cáo tin pass đồ vi phạm",
+        "responses": { "200": { "description": "Successful Response" } }
+      }
+    },
+    "/api/ai/pass-helper": {
+      "post": {
+        "tags": ["Pass đồ"],
+        "summary": "Gợi ý khoảng giá pass và soạn mô tả ngắn",
+        "responses": { "200": { "description": "Successful Response" } }
+      }
     }
   },
   "components": {

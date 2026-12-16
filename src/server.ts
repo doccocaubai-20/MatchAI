@@ -71,15 +71,40 @@ import {
   type AgreementSignatureRow,
 } from "./agreement.js";
 import type { Ratings } from "./matching.js";
-import type { AssistantListingDraft, ListingDraftFields, RoomListing } from "../browser/api-types.js";
+import type {
+  AssistantListingDraft,
+  ListingDraftFields,
+  PassCategory,
+  PassCondition,
+  PassInquiry,
+  PassItem,
+  PassStatus,
+  RoomListing,
+  RoomListingSpecs,
+  RoomListingType,
+} from "../browser/api-types.js";
 import { GOOGLE_CALLBACK, googleConfig, googleConsent, googleIdentity } from "./google-auth.js";
 import { emailDeliveryMode, sendPasswordResetEmail } from "./mailer.js";
 import {
+  checkProfileConsistency,
   compareLifestyle,
   scenarios,
   type LifestyleAnswers,
   type ScenarioId,
 } from "../browser/cohabitation.js";
+import {
+  computeListingMeta,
+  evaluatePassRisk,
+  hydrateRoomSpecs,
+  PASS_CATEGORIES,
+  PASS_CONDITIONS,
+  PASS_STATUSES,
+  ROOM_AMENITIES,
+  ROOM_LISTING_TYPES,
+  ROOM_RULES,
+  suggestPassHelper,
+  type RoomListingSpecsRow,
+} from "./marketplace.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const COOKIE = "roommate_session";
@@ -1248,7 +1273,17 @@ export function createHttpApp(
         await track(tx, "profile_complete", u.id);
       }
     });
-    return { ok: true };
+    const warnings = checkProfileConsistency(
+      {
+        bio,
+        budget_max: max,
+        pets: Boolean(data.pets),
+        habits: habits as Record<string, number>,
+        tolerances: tolerances as Record<string, [number, number]>,
+      },
+      lifestyle,
+    );
+    return { ok: true, warnings };
   });
 
   userRoute("post", "/renew", async (u) => {
@@ -1544,6 +1579,33 @@ export function createHttpApp(
     return result;
   });
 
+  userRoute("post", "/ai/pass-helper", async (u, req) => {
+    const data = body(req);
+    const title = text(data.title).trim();
+    const category = text(data.category || "other") as PassCategory;
+    const condition = text(data.condition || "good") as PassCondition;
+    need(title.length >= 3 && title.length <= 100, "Nhập tên món đồ (tối thiểu 3 ký tự) để hệ thống gợi ý.");
+    need(PASS_CATEGORIES.includes(category), "Danh mục không hợp lệ.");
+    need(PASS_CONDITIONS.includes(condition), "Tình trạng không hợp lệ.");
+    const originalPrice =
+      data.original_price === undefined || data.original_price === null || data.original_price === ""
+        ? null
+        : integer(data.original_price, -1);
+    const monthsUsed =
+      data.months_used === undefined || data.months_used === null || data.months_used === ""
+        ? null
+        : integer(data.months_used, -1);
+    return suggestPassHelper(c, u.id, {
+      title,
+      category,
+      condition,
+      original_price: originalPrice && originalPrice > 0 ? originalPrice : null,
+      months_used: monthsUsed !== null && monthsUsed >= 0 ? monthsUsed : null,
+      area: text(data.area).trim().slice(0, 60),
+      consent: data.consent === true,
+    });
+  });
+
   userRoute("post", "/ai/:task", async (u, req) => {
     const task = param(req, "task");
     const data = body(req);
@@ -1801,21 +1863,132 @@ export function createHttpApp(
     });
   });
 
+  async function optionalUser(req: Request): Promise<User | null> {
+    const token = sessionToken(req);
+    if (!token) return null;
+    const user = await c.get<User>(
+      "SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>?",
+      digest(token),
+      now(),
+    );
+    return user && !user.banned ? user : null;
+  }
+
+  async function enrichListing(row: ListingRow, risk?: RoomListing["risk"]): Promise<RoomListing> {
+    const specRow = await c.get<RoomListingSpecsRow>(
+      "SELECT * FROM room_listing_specs WHERE listing_id=?",
+      row.id,
+    );
+    const specs = hydrateRoomSpecs(specRow);
+    const meta = computeListingMeta(row.price, specs);
+    return {
+      ...roomListing(row),
+      ...(risk ? { risk } : {}),
+      ...(specs ? { specs } : {}),
+      estimated_monthly_total: meta.estimated_monthly_total,
+      missing_to_ask: meta.missing_to_ask,
+    };
+  }
+
+  function validateListingSpecs(raw: unknown): RoomListingSpecs | undefined {
+    if (raw === undefined || raw === null) return undefined;
+    need(typeof raw === "object" && !Array.isArray(raw), "Chi tiết phòng chưa hợp lệ.");
+    const d = raw as JsonObject;
+    const listingType = text(d.listing_type || "roommate") as RoomListingType;
+    need(ROOM_LISTING_TYPES.includes(listingType), "Loại hình phòng chưa hợp lệ.");
+    const deposit =
+      d.deposit === undefined || d.deposit === null || d.deposit === ""
+        ? null
+        : integer(d.deposit, -1);
+    need(deposit === null || (deposit >= 0 && deposit <= 100_000_000), "Tiền cọc không hợp lệ.");
+    const serviceFee =
+      d.service_fee === undefined || d.service_fee === null || d.service_fee === ""
+        ? null
+        : integer(d.service_fee, -1);
+    need(
+      serviceFee === null || (serviceFee >= 0 && serviceFee <= 10_000_000),
+      "Phí dịch vụ ước tính không hợp lệ.",
+    );
+    const areaM2 =
+      d.area_m2 === undefined || d.area_m2 === null || d.area_m2 === ""
+        ? null
+        : integer(d.area_m2, -1);
+    need(areaM2 === null || (areaM2 >= 6 && areaM2 <= 500), "Diện tích phòng cần từ 6 đến 500 m².");
+    const electricPrice = text(d.electric_price).trim().slice(0, 60);
+    const waterPrice = text(d.water_price).trim().slice(0, 60);
+    const roomStyle = text(d.room_style).trim().slice(0, 60);
+    const privateBathroom =
+      d.private_bathroom === undefined || d.private_bathroom === null || d.private_bathroom === ""
+        ? null
+        : Boolean(d.private_bathroom);
+    const amenities = Array.isArray(d.amenities)
+      ? Array.from(
+          new Set(
+            d.amenities
+              .filter((x): x is string => typeof x === "string")
+              .map((x) => x.trim().slice(0, 40))
+              .filter((x) => x && (ROOM_AMENITIES as readonly string[]).includes(x)),
+          ),
+        )
+      : [];
+    const houseRules = Array.isArray(d.house_rules)
+      ? Array.from(
+          new Set(
+            d.house_rules
+              .filter((x): x is string => typeof x === "string")
+              .map((x) => x.trim().slice(0, 50))
+              .filter((x) => x && (ROOM_RULES as readonly string[]).includes(x)),
+          ),
+        )
+      : [];
+    return {
+      listing_type: listingType,
+      deposit,
+      electric_price: electricPrice,
+      water_price: waterPrice,
+      service_fee: serviceFee,
+      area_m2: areaM2,
+      room_style: roomStyle,
+      private_bathroom: privateBathroom,
+      amenities,
+      house_rules: houseRules,
+    };
+  }
+
   route("get", "/listings", async (req) => {
     const kind = text(req.query.kind);
+    const listingType = text(req.query.listing_type);
     const query = caseFold(text(req.query.q).trim().slice(0, 100));
     const maxPrice = integer(req.query.max_price ?? 30_000_000, -1);
     const offset = integer(req.query.offset ?? 0, -1);
     need(maxPrice >= 0 && offset >= 0 && offset <= 10_000, "Bộ lọc chưa hợp lệ.");
     need(!kind || kind === "has-room" || kind === "seek-together", "Loại tin chưa hợp lệ.");
+    need(
+      !listingType || ROOM_LISTING_TYPES.includes(listingType as RoomListingType),
+      "Phân loại phòng chưa hợp lệ.",
+    );
     const rows = await c.all<ListingRow>(
-      `SELECT ${LISTING_FIELDS} FROM room_listings l JOIN users u ON u.id=l.user_id
-       WHERE ${PUBLIC_LISTING} AND (?='' OR l.kind=?) AND l.price<=?
+      `SELECT ${LISTING_FIELDS} FROM room_listings l
+       JOIN users u ON u.id=l.user_id
+       LEFT JOIN room_listing_specs s ON s.listing_id=l.id
+       WHERE ${PUBLIC_LISTING} AND (?='' OR l.kind=?)
+         AND (?='' OR COALESCE(s.listing_type,'roommate')=?)
+         AND l.price<=?
          AND (?='' OR instr(l.search_text,?)>0)
        ORDER BY l.updated DESC,l.id DESC LIMIT 25 OFFSET ?`,
-      now() - LISTING_AGE, kind, kind, maxPrice, query, query, offset,
+      now() - LISTING_AGE,
+      kind,
+      kind,
+      listingType,
+      listingType,
+      maxPrice,
+      query,
+      query,
+      offset,
     );
-    return { listings: rows.slice(0, 24).map(roomListing), has_more: rows.length > 24 };
+    const sliced = rows.slice(0, 24);
+    const listings = await Promise.all(sliced.map((row) => enrichListing(row)));
+    return { listings, has_more: rows.length > 24 };
   });
 
   userRoute("get", "/listings/mine", async (u) => {
@@ -1836,10 +2009,10 @@ export function createHttpApp(
       }
     }
     return {
-      listing: {
-        ...roomListing({ ...listing, open: Number(listing.open && listing.updated > now() - LISTING_AGE) }),
-        ...(risk ? { risk } : {}),
-      },
+      listing: await enrichListing(
+        { ...listing, open: Number(listing.open && listing.updated > now() - LISTING_AGE) },
+        risk,
+      ),
     };
   });
 
@@ -1861,10 +2034,10 @@ export function createHttpApp(
         risk = { level: flag.level as any, reasons: [flag.reasons] };
       }
     }
-    return { listing: { ...roomListing(listing), ...(risk ? { risk } : {}) } };
+    return { listing: await enrichListing(listing, risk) };
   });
 
-  function validateListing(data: JsonObject): ListingDraftFields {
+  function validateListing(data: JsonObject): ListingDraftFields & { specs?: RoomListingSpecs } {
     const kind = data.kind;
     need(typeof data.title === "string" && typeof data.area === "string" &&
       typeof data.move_in === "string" && typeof data.description === "string",
@@ -1883,23 +2056,55 @@ export function createHttpApp(
     const date = new Date(moveIn + "T00:00:00Z");
     need(/^\d{4}-\d{2}-\d{2}$/.test(moveIn) && Number.isFinite(date.valueOf()) &&
       date.toISOString().slice(0, 10) === moveIn, "Ngày vào ở chưa hợp lệ.");
+    const specs = validateListingSpecs(data.specs);
 
-    return { kind, title, area, price, slots, move_in: moveIn, description };
+    return { kind, title, area, price, slots, move_in: moveIn, description, specs };
   }
 
-  async function publishListing(tx: Queries, userId: string, draft: ListingDraftFields, risk: ListingRiskEvaluation) {
-    const { kind, title, area, price, slots, move_in, description } = draft;
+  async function publishListing(
+    tx: Queries,
+    userId: string,
+    draft: ListingDraftFields & { specs?: RoomListingSpecs },
+    risk: ListingRiskEvaluation,
+  ) {
+    const { kind, title, area, price, slots, move_in, description, specs } = draft;
     const profile = await getProfile(tx, userId);
     need(profile?.profile_complete, "Hoàn tất hồ sơ trước khi đăng tin.", 409);
+    const timestamp = now();
     const listing = await tx.get<{ id: string }>(
       `INSERT INTO room_listings(id,user_id,kind,title,area,price,slots,move_in,description,search_text,open,updated)
          VALUES(?,?,?,?,?,?,?,?,?,?,1,?) ON CONFLICT(user_id) DO UPDATE SET
          kind=excluded.kind,title=excluded.title,area=excluded.area,price=excluded.price,slots=excluded.slots,
          move_in=excluded.move_in,description=excluded.description,search_text=excluded.search_text,open=1,updated=excluded.updated
          RETURNING id`,
-      uid(), userId, kind, title, area, price, slots, move_in, description, caseFold(`${title} ${area}`), now(),
+      uid(), userId, kind, title, area, price, slots, move_in, description, caseFold(`${title} ${area}`), timestamp,
     );
     const listingId = listing!.id;
+    if (specs) {
+      await tx.run(
+        `INSERT INTO room_listing_specs(
+           listing_id,listing_type,deposit,electric_price,water_price,service_fee,
+           area_m2,room_style,private_bathroom,amenities,house_rules,updated
+         ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(listing_id) DO UPDATE SET
+           listing_type=excluded.listing_type,deposit=excluded.deposit,electric_price=excluded.electric_price,
+           water_price=excluded.water_price,service_fee=excluded.service_fee,area_m2=excluded.area_m2,
+           room_style=excluded.room_style,private_bathroom=excluded.private_bathroom,
+           amenities=excluded.amenities,house_rules=excluded.house_rules,updated=excluded.updated`,
+        listingId,
+        specs.listing_type,
+        specs.deposit,
+        specs.electric_price,
+        specs.water_price,
+        specs.service_fee,
+        specs.area_m2,
+        specs.room_style,
+        specs.private_bathroom === null ? null : Number(specs.private_bathroom),
+        JSON.stringify(specs.amenities),
+        JSON.stringify(specs.house_rules),
+        timestamp,
+      );
+    }
     await tx.run("DELETE FROM risk_flags WHERE kind='listing' AND ref_id=?", listingId);
     if (risk.level !== "none") {
       await tx.run(
@@ -1910,11 +2115,351 @@ export function createHttpApp(
         risk.level,
         JSON.stringify(risk.reasons),
         risk.source,
-        now(),
+        timestamp,
       );
     }
     return { id: listingId };
   }
+
+  // ---------- CHỢ PASS ĐỒ (Sinh viên & Người ở ghép) ----------
+  type PassItemRow = {
+    id: string;
+    user_id: string;
+    title: string;
+    category: PassCategory;
+    condition: PassCondition;
+    price: number;
+    original_price: number | null;
+    area: string;
+    pickup_note: string;
+    description: string;
+    status: PassStatus;
+    created: number;
+    updated: number;
+    author: string;
+    author_verified: number;
+    inquiry_count?: number;
+  };
+
+  function toPublicPassItem(row: PassItemRow): PassItem {
+    const riskEval = evaluatePassRisk(row.title, row.description, row.pickup_note);
+    const risk: PassItem["risk"] =
+      riskEval.level === "medium" || riskEval.level === "high"
+        ? { level: riskEval.level, reasons: riskEval.reasons }
+        : undefined;
+    return {
+      id: row.id,
+      title: row.title,
+      category: row.category,
+      condition: row.condition,
+      price: row.price,
+      original_price: row.original_price ?? null,
+      area: row.area,
+      pickup_note: row.pickup_note,
+      description: row.description,
+      author: row.author,
+      author_verified: Boolean(row.author_verified),
+      status: row.status,
+      created: row.created,
+      updated: row.updated,
+      ...(typeof row.inquiry_count === "number" ? { inquiry_count: row.inquiry_count } : {}),
+      ...(risk ? { risk } : {}),
+    };
+  }
+
+  function validatePassItemInput(data: JsonObject) {
+    const title = text(data.title).trim();
+    const category = text(data.category) as PassCategory;
+    const condition = text(data.condition) as PassCondition;
+    const area = text(data.area).trim();
+    const pickupNote = text(data.pickup_note).trim().slice(0, 160);
+    const description = text(data.description).trim();
+    const price = condition === "free" ? 0 : integer(data.price, -1);
+    const originalPrice =
+      data.original_price === undefined || data.original_price === null || data.original_price === ""
+        ? null
+        : integer(data.original_price, -1);
+    need(title.length >= 4 && title.length <= 100, "Tên món đồ cần từ 4 đến 100 ký tự.");
+    need(PASS_CATEGORIES.includes(category), "Danh mục món đồ chưa hợp lệ.");
+    need(PASS_CONDITIONS.includes(condition), "Tình trạng món đồ chưa hợp lệ.");
+    need(area.length >= 2 && area.length <= 80, "Khu vực nhận đồ chưa hợp lệ.");
+    need(description.length >= 10 && description.length <= 1000, "Mô tả món đồ cần từ 10 đến 1.000 ký tự.");
+    need(
+      condition === "free" ? price === 0 : price >= 10_000 && price <= 30_000_000,
+      "Giá pass cần từ 10.000đ đến 30 triệu đồng (hoặc chọn Tặng miễn phí).",
+    );
+    need(
+      originalPrice === null || (originalPrice >= 10_000 && originalPrice <= 100_000_000),
+      "Giá mua mới không hợp lệ.",
+    );
+    return { title, category, condition, price, original_price: originalPrice, area, pickup_note: pickupNote, description };
+  }
+
+  route("get", "/pass-items", async (req) => {
+    const category = text(req.query.category);
+    const condition = text(req.query.condition);
+    const area = caseFold(text(req.query.area).trim().slice(0, 60));
+    const query = caseFold(text(req.query.q).trim().slice(0, 100));
+    const maxPrice = integer(req.query.max_price ?? 30_000_000, -1);
+    const freeOnly = ["true", "1", "yes"].includes(text(req.query.free_only).toLowerCase());
+    const offset = integer(req.query.offset ?? 0, -1);
+    need(maxPrice >= 0 && offset >= 0 && offset <= 10_000, "Bộ lọc chưa hợp lệ.");
+    need(!category || PASS_CATEGORIES.includes(category as PassCategory), "Danh mục không hợp lệ.");
+    need(!condition || PASS_CONDITIONS.includes(condition as PassCondition), "Tình trạng không hợp lệ.");
+
+    const rows = await c.all<PassItemRow>(
+      `SELECT p.id,p.user_id,p.title,p.category,p.condition,p.price,p.original_price,p.area,
+              p.pickup_note,p.description,p.status,p.created,p.updated,u.name AS author,
+              EXISTS(SELECT 1 FROM student_verifications v
+                WHERE v.user_id=u.id AND v.status='approved'
+                  AND v.document_type IN ('student_card','enrollment_certificate')
+                  AND v.name=u.name) AS author_verified,
+              (SELECT COUNT(*) FROM pass_inquiries pi WHERE pi.item_id=p.id) AS inquiry_count
+       FROM pass_items p
+       JOIN users u ON u.id=p.user_id
+       WHERE u.banned=0 AND p.status IN ('available','reserved')
+         AND (?='' OR p.category=?)
+         AND (?='' OR p.condition=?)
+         AND (?=0 OR p.price=0)
+         AND p.price<=?
+         AND (?='' OR instr(p.search_text,?)>0)
+         AND (?='' OR instr(p.search_text,?)>0)
+       ORDER BY (p.status='available') DESC, p.updated DESC, p.id DESC
+       LIMIT 25 OFFSET ?`,
+      category, category,
+      condition, condition,
+      Number(freeOnly),
+      maxPrice,
+      area, area,
+      query, query,
+      offset,
+    );
+    return {
+      items: rows.slice(0, 24).map(toPublicPassItem),
+      has_more: rows.length > 24,
+    };
+  });
+
+  userRoute("get", "/pass-items/mine", async (u) => {
+    const rows = await c.all<PassItemRow>(
+      `SELECT p.id,p.user_id,p.title,p.category,p.condition,p.price,p.original_price,p.area,
+              p.pickup_note,p.description,p.status,p.created,p.updated,u.name AS author,
+              0 AS author_verified,
+              (SELECT COUNT(*) FROM pass_inquiries pi WHERE pi.item_id=p.id) AS inquiry_count
+       FROM pass_items p JOIN users u ON u.id=p.user_id
+       WHERE p.user_id=? ORDER BY p.updated DESC LIMIT 30`,
+      u.id,
+    );
+    const items = await Promise.all(
+      rows.map(async (row) => {
+        const inquiries = await c.all<{
+          id: string;
+          item_id: string;
+          sender_id: string;
+          sender_name: string;
+          message: string;
+          created: number;
+        }>(
+          `SELECT pi.id,pi.item_id,pi.sender_id,u.name AS sender_name,pi.message,pi.created
+           FROM pass_inquiries pi JOIN users u ON u.id=pi.sender_id
+           WHERE pi.item_id=? ORDER BY pi.created DESC LIMIT 20`,
+          row.id,
+        );
+        return {
+          ...toPublicPassItem(row),
+          inquiries: inquiries.map((inq): PassInquiry => {
+            const r = riskRules(inq.message);
+            return {
+              ...inq,
+              ...(r.level === "medium" || r.level === "high"
+                ? { risk: { level: r.level, reasons: r.reasons } }
+                : {}),
+            };
+          }),
+        };
+      }),
+    );
+    return { items };
+  });
+
+  route("get", "/pass-items/:id", async (req) => {
+    const id = param(req, "id");
+    const viewer = await optionalUser(req);
+    const row = await c.get<PassItemRow>(
+      `SELECT p.id,p.user_id,p.title,p.category,p.condition,p.price,p.original_price,p.area,
+              p.pickup_note,p.description,p.status,p.created,p.updated,u.name AS author,
+              EXISTS(SELECT 1 FROM student_verifications v
+                WHERE v.user_id=u.id AND v.status='approved'
+                  AND v.document_type IN ('student_card','enrollment_certificate')
+                  AND v.name=u.name) AS author_verified,
+              (SELECT COUNT(*) FROM pass_inquiries pi WHERE pi.item_id=p.id) AS inquiry_count
+       FROM pass_items p JOIN users u ON u.id=p.user_id
+       WHERE p.id=? AND u.banned=0`,
+      id,
+    );
+    need(row, "Tin pass đồ không tồn tại hoặc đã gỡ.", 404);
+    const isOwner = Boolean(viewer && viewer.id === row.user_id);
+    const item = toPublicPassItem(row);
+    if (isOwner) {
+      const inquiries = await c.all<{
+        id: string;
+        item_id: string;
+        sender_id: string;
+        sender_name: string;
+        message: string;
+        created: number;
+      }>(
+        `SELECT pi.id,pi.item_id,pi.sender_id,u.name AS sender_name,pi.message,pi.created
+         FROM pass_inquiries pi JOIN users u ON u.id=pi.sender_id
+         WHERE pi.item_id=? ORDER BY pi.created DESC LIMIT 30`,
+        row.id,
+      );
+      item.inquiries = inquiries.map((inq): PassInquiry => {
+        const r = riskRules(inq.message);
+        return {
+          ...inq,
+          ...(r.level === "medium" || r.level === "high"
+            ? { risk: { level: r.level, reasons: r.reasons } }
+            : {}),
+        };
+      });
+    } else if (viewer) {
+      const mine = await c.all<PassInquiry>(
+        `SELECT pi.id,pi.item_id,pi.sender_id,u.name AS sender_name,pi.message,pi.created
+         FROM pass_inquiries pi JOIN users u ON u.id=pi.sender_id
+         WHERE pi.item_id=? AND pi.sender_id=? ORDER BY pi.created DESC LIMIT 10`,
+        row.id,
+        viewer.id,
+      );
+      item.my_inquiries = mine;
+    }
+    return { item, is_owner: isOwner };
+  });
+
+  userRoute("post", "/pass-items", async (u, req) => {
+    const input = validatePassItemInput(body(req));
+    return c.write(async (tx) => {
+      const activeCount = await tx.count(
+        "SELECT COUNT(*) FROM pass_items WHERE user_id=? AND status IN ('available','reserved')",
+        u.id,
+      );
+      need(activeCount < 10, "Bạn đang có tối đa 10 món đang mở. Hãy đánh dấu đã pass hoặc xóa bớt tin cũ.", 409);
+      const id = uid();
+      const ts = now();
+      const searchText = caseFold(`${input.title} ${input.area} ${input.description}`);
+      await tx.run(
+        `INSERT INTO pass_items(id,user_id,title,category,condition,price,original_price,area,pickup_note,description,search_text,status,created,updated)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,'available',?,?)`,
+        id, u.id, input.title, input.category, input.condition, input.price, input.original_price,
+        input.area, input.pickup_note, input.description, searchText, ts, ts,
+      );
+      return { ok: true, id };
+    });
+  });
+
+  userRoute("put", "/pass-items/:id", async (u, req) => {
+    const id = param(req, "id");
+    const data = body(req);
+    return c.write(async (tx) => {
+      const existing = await tx.get<{ id: string; user_id: string }>(
+        "SELECT id,user_id FROM pass_items WHERE id=?",
+        id,
+      );
+      need(existing, "Không tìm thấy tin pass đồ.", 404);
+      need(existing.user_id === u.id, "Bạn không có quyền sửa tin này.", 403);
+
+      // Allow quick status-only updates OR full edits
+      if (data.status !== undefined && data.title === undefined) {
+        const status = text(data.status) as PassStatus;
+        need(PASS_STATUSES.includes(status), "Trạng thái tin chưa hợp lệ.");
+        await tx.run("UPDATE pass_items SET status=?,updated=? WHERE id=?", status, now(), id);
+        return { ok: true, id, status };
+      }
+
+      const input = validatePassItemInput(data);
+      const status = data.status ? (text(data.status) as PassStatus) : "available";
+      need(PASS_STATUSES.includes(status), "Trạng thái tin chưa hợp lệ.");
+      const searchText = caseFold(`${input.title} ${input.area} ${input.description}`);
+      await tx.run(
+        `UPDATE pass_items SET title=?,category=?,condition=?,price=?,original_price=?,area=?,
+           pickup_note=?,description=?,search_text=?,status=?,updated=? WHERE id=?`,
+        input.title, input.category, input.condition, input.price, input.original_price,
+        input.area, input.pickup_note, input.description, searchText, status, now(), id,
+      );
+      return { ok: true, id, status };
+    });
+  });
+
+  userRoute("delete", "/pass-items/:id", async (u, req) => {
+    const id = param(req, "id");
+    return c.write(async (tx) => {
+      const existing = await tx.get<{ user_id: string }>(
+        "SELECT user_id FROM pass_items WHERE id=?",
+        id,
+      );
+      need(existing, "Không tìm thấy tin pass đồ.", 404);
+      need(existing.user_id === u.id || Boolean(u.is_admin), "Bạn không có quyền xóa tin này.", 403);
+      await tx.run("DELETE FROM pass_items WHERE id=?", id);
+      return { ok: true };
+    });
+  });
+
+  userRoute("post", "/pass-items/:id/inquire", async (u, req) => {
+    const id = param(req, "id");
+    const message = text(body(req).message).trim();
+    need(message.length >= 4 && message.length <= 600, "Lời nhắn hỏi mua cần từ 4 đến 600 ký tự.");
+    return c.write(async (tx) => {
+      const item = await tx.get<{ id: string; user_id: string; status: string }>(
+        `SELECT p.id,p.user_id,p.status FROM pass_items p JOIN users u ON u.id=p.user_id
+         WHERE p.id=? AND u.banned=0`,
+        id,
+      );
+      need(item, "Tin pass đồ không tồn tại.", 404);
+      need(item.user_id !== u.id, "Không thể tự gửi lời nhắn cho tin của chính bạn.");
+      need(item.status !== "sold", "Món đồ này đã được pass xong.", 409);
+      need(!(await blocked(tx, u.id, item.user_id)), "Không thể liên hệ người đăng này.", 403);
+      const countRecent = await tx.count(
+        "SELECT COUNT(*) FROM pass_inquiries WHERE item_id=? AND sender_id=?",
+        id,
+        u.id,
+      );
+      need(countRecent < 5, "Bạn đã gửi tối đa 5 lời nhắn cho món đồ này.", 429);
+      const inquiryId = uid();
+      await tx.run(
+        "INSERT INTO pass_inquiries(id,item_id,sender_id,message,created) VALUES(?,?,?,?,?)",
+        inquiryId,
+        id,
+        u.id,
+        message,
+        now(),
+      );
+      return { ok: true, id: inquiryId };
+    });
+  });
+
+  userRoute("post", "/pass-items/:id/report", async (u, req) => {
+    const id = param(req, "id");
+    const reason = text(body(req).reason).trim().slice(0, 400);
+    need(reason.length >= 10, "Vui lòng nhập lý do báo cáo ít nhất 10 ký tự.");
+    await c.write(async (tx) => {
+      const item = await tx.get<{ user_id: string; title: string }>(
+        "SELECT user_id,title FROM pass_items WHERE id=?",
+        id,
+      );
+      need(item, "Tin pass đồ không tồn tại.", 404);
+      need(item.user_id !== u.id, "Không thể tự báo cáo tin của mình.");
+      await tx.run(
+        "INSERT INTO reports VALUES(?,?,?,?,?,?)",
+        uid(),
+        u.id,
+        item.user_id,
+        `Tin pass đồ “${item.title}” (/?pass-do=${id}): ${reason}`.slice(0, 400),
+        now(),
+        "open",
+      );
+    });
+    return { ok: true };
+  });
 
   userRoute("put", "/listings/mine", async (u, req) => {
     const draft = validateListing(body(req));

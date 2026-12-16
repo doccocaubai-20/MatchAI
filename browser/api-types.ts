@@ -2,6 +2,52 @@ import type { LifestyleAnswers, LifestyleComparison } from "./cohabitation.js";
 
 export type Habit = "sleep" | "clean" | "guests" | "pets";
 export type RoomListingKind = "has-room" | "seek-together";
+export type RoomListingType = "roommate" | "full-room" | "sublease";
+export interface RoomListingSpecs {
+  listing_type: RoomListingType;
+  deposit: number | null;
+  electric_price: string;
+  water_price: string;
+  service_fee: number | null;
+  area_m2: number | null;
+  room_style: string;
+  private_bathroom: boolean | null;
+  amenities: string[];
+  house_rules: string[];
+}
+export type PassCategory = "furniture" | "appliance" | "kitchen" | "study" | "decor" | "other";
+export type PassCondition = "like-new" | "good" | "used" | "free";
+export type PassStatus = "available" | "reserved" | "sold";
+export interface PassInquiry {
+  id: string;
+  item_id: string;
+  sender_id: string;
+  sender_name: string;
+  message: string;
+  created: number;
+  risk?: RiskInfo;
+}
+export interface PassItem {
+  id: string;
+  user_id?: string;
+  title: string;
+  category: PassCategory;
+  condition: PassCondition;
+  price: number;
+  original_price: number | null;
+  area: string;
+  pickup_note: string;
+  description: string;
+  author: string;
+  author_verified?: boolean;
+  status: PassStatus;
+  created: number;
+  updated: number;
+  risk?: RiskInfo;
+  inquiry_count?: number;
+  inquiries?: PassInquiry[];
+  my_inquiries?: PassInquiry[];
+}
 export interface RiskInfo {
   level: "low" | "medium" | "high";
   reasons: string[];
@@ -19,6 +65,9 @@ export interface RoomListing {
   open: boolean;
   updated: number;
   risk?: RiskInfo;
+  specs?: RoomListingSpecs;
+  estimated_monthly_total?: number;
+  missing_to_ask?: string[];
 }
 type Ratings = Record<Habit, number>;
 export type Plan = "basic" | "advance" | "premium" | "landlord";
@@ -380,6 +429,16 @@ export interface ApiResponses {
   };
   "/admin/invite-feedback-stats": InviteFeedbackStats;
   "/ai/extract-profile": ExtractedProfileResponse;
+  "/pass-items": { items: PassItem[]; has_more: boolean };
+  "/pass-items/mine": { items: PassItem[] };
+  "/pass-item": { item: PassItem; is_owner: boolean };
+  "/ai/pass-helper": {
+    suggested_min: number;
+    suggested_max: number;
+    description: string;
+    tip: string;
+    source: "model" | "rules";
+  };
 }
 
 export interface ExtractedHabits {

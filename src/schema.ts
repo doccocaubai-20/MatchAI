@@ -240,4 +240,44 @@ CREATE TABLE IF NOT EXISTS email_tokens(
   created INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_email_tokens_user ON email_tokens(user_id, purpose, created);
+CREATE TABLE IF NOT EXISTS room_listing_specs(
+  listing_id TEXT PRIMARY KEY REFERENCES room_listings(id) ON DELETE CASCADE,
+  listing_type TEXT NOT NULL DEFAULT 'roommate' CHECK(listing_type IN ('roommate','full-room','sublease')),
+  deposit INTEGER,
+  electric_price TEXT NOT NULL DEFAULT '',
+  water_price TEXT NOT NULL DEFAULT '',
+  service_fee INTEGER,
+  area_m2 INTEGER,
+  room_style TEXT NOT NULL DEFAULT '',
+  private_bathroom INTEGER,
+  amenities TEXT NOT NULL DEFAULT '[]',
+  house_rules TEXT NOT NULL DEFAULT '[]',
+  updated INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pass_items(
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL CHECK(category IN ('furniture','appliance','kitchen','study','decor','other')),
+  condition TEXT NOT NULL CHECK(condition IN ('like-new','good','used','free')),
+  price INTEGER NOT NULL,
+  original_price INTEGER,
+  area TEXT NOT NULL,
+  pickup_note TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL,
+  search_text TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'available' CHECK(status IN ('available','reserved','sold')),
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pass_items_status ON pass_items(status, updated);
+CREATE INDEX IF NOT EXISTS idx_pass_items_user ON pass_items(user_id, created);
+CREATE TABLE IF NOT EXISTS pass_inquiries(
+  id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL REFERENCES pass_items(id) ON DELETE CASCADE,
+  sender_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  message TEXT NOT NULL,
+  created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pass_inquiries_item ON pass_inquiries(item_id, created);
 `;

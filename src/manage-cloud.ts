@@ -77,6 +77,8 @@ async function main() {
       "messages",
       "households",
       "room_listings",
+      "room_listing_specs",
+      "pass_items",
     ]) {
       console.log(`${table}: ${await db.count("SELECT count(*) FROM " + table)}`);
     }
