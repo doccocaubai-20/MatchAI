@@ -42,13 +42,26 @@ export const PILOT_PUBLIC_NOTICE = {
 export type PilotConsentStatus = "accepted" | "declined" | "withdrawn";
 export type PilotAbVariant = "A" | "B";
 export type PilotMatchBucket = "zero" | "one" | "two_or_more";
+export type PilotInviteStatus = "pending" | "accepted" | "declined";
+export const PILOT_EXPLANATION_UNDERSTANDING_VALUES = [
+  "very_clear",
+  "somewhat_clear",
+  "not_clear",
+  "not_applicable",
+] as const;
+export type PilotExplanationUnderstanding =
+  (typeof PILOT_EXPLANATION_UNDERSTANDING_VALUES)[number];
 export type PilotEventName =
   | "invite_opened"
   | "consent_accepted"
   | "consent_declined"
   | "consent_withdrawn"
   | "profile_completed"
-  | "suggestions_viewed";
+  | "suggestions_viewed"
+  | "invite_sent"
+  | "suggestion_skipped"
+  | "invite_accepted"
+  | "invite_declined";
 
 export interface PilotAccessCodeRow {
   id: string;
@@ -206,6 +219,59 @@ export interface PilotShortageReason {
   area: PilotArea;
   reason: string;
   updated_by: string | null;
+  created: number;
+  updated: number;
+}
+
+export interface PilotDecisionInput {
+  match_id: string;
+  reason: string;
+  explanation_understanding: PilotExplanationUnderstanding | null;
+}
+
+export interface PilotInviteRespondInput {
+  decision: "accept" | "decline";
+  reason: string;
+}
+
+export interface PilotSentInvite {
+  id: string;
+  match_id: string;
+  recipient_id: string;
+  recipient_name: string;
+  recipient_area: PilotArea;
+  status: PilotInviteStatus;
+  sender_reason: string;
+  explanation_understanding: PilotExplanationUnderstanding | null;
+  created: number;
+  responded_at: number | null;
+  updated: number;
+  contact_email?: string;
+}
+
+export interface PilotReceivedInvite {
+  id: string;
+  match_id: string;
+  sender_id: string;
+  sender_name: string;
+  sender_area: PilotArea;
+  sender_profile: PilotSuggestionCandidate;
+  status: PilotInviteStatus;
+  recipient_reason: string;
+  created: number;
+  responded_at: number | null;
+  updated: number;
+  contact_email?: string;
+}
+
+export interface PilotSkipRecord {
+  id: string;
+  match_id: string;
+  candidate_id: string;
+  candidate_name: string;
+  candidate_area: PilotArea;
+  reason: string;
+  explanation_understanding: PilotExplanationUnderstanding | null;
   created: number;
   updated: number;
 }
@@ -551,6 +617,78 @@ export function validatePilotMatchCreateInput(
   };
 }
 
+export function validatePilotDecisionInput(
+  raw: unknown,
+): PilotValidationResult<PilotDecisionInput> {
+  if (!isPlainObject(raw)) {
+    return { ok: false, detail: "Dữ liệu gửi lên phải là một đối tượng JSON." };
+  }
+  const matchId = raw.match_id;
+  if (
+    typeof matchId !== "string" ||
+    matchId.trim().length < 1 ||
+    matchId.trim().length > 80
+  ) {
+    return { ok: false, detail: "Mã gợi ý ghép đôi không hợp lệ." };
+  }
+  const rawReason = raw.reason === undefined ? "" : raw.reason;
+  if (typeof rawReason !== "string" || [...rawReason.trim()].length > 400) {
+    return { ok: false, detail: "Lý do tối đa 400 ký tự." };
+  }
+  let understanding: PilotExplanationUnderstanding | null = null;
+  if (
+    raw.explanation_understanding !== undefined &&
+    raw.explanation_understanding !== null
+  ) {
+    if (
+      typeof raw.explanation_understanding !== "string" ||
+      !(PILOT_EXPLANATION_UNDERSTANDING_VALUES as readonly string[]).includes(
+        raw.explanation_understanding,
+      )
+    ) {
+      return {
+        ok: false,
+        detail: "Mức độ hiểu phần giải thích không hợp lệ.",
+      };
+    }
+    understanding =
+      raw.explanation_understanding as PilotExplanationUnderstanding;
+  }
+  return {
+    ok: true,
+    data: {
+      match_id: matchId.trim(),
+      reason: rawReason.trim(),
+      explanation_understanding: understanding,
+    },
+  };
+}
+
+export function validatePilotInviteRespondInput(
+  raw: unknown,
+): PilotValidationResult<PilotInviteRespondInput> {
+  if (!isPlainObject(raw)) {
+    return { ok: false, detail: "Dữ liệu phản hồi phải là một đối tượng JSON." };
+  }
+  if (raw.decision !== "accept" && raw.decision !== "decline") {
+    return {
+      ok: false,
+      detail: "Quyết định phản hồi phải là accept hoặc decline.",
+    };
+  }
+  const rawReason = raw.reason === undefined ? "" : raw.reason;
+  if (typeof rawReason !== "string" || [...rawReason.trim()].length > 400) {
+    return { ok: false, detail: "Lý do phản hồi tối đa 400 ký tự." };
+  }
+  return {
+    ok: true,
+    data: {
+      decision: raw.decision,
+      reason: rawReason.trim(),
+    },
+  };
+}
+
 export function hashPilotCode(rawCode: string): string {
   return createHash("sha256").update(rawCode).digest("hex");
 }
@@ -760,6 +898,16 @@ export async function recordPilotConsent(
 
         const preservedFirstAccepted =
           existing.first_accepted_at ?? existing.consent_at;
+        await tx.run(
+          "DELETE FROM pilot_invites WHERE sender_id=? OR recipient_id=?",
+          params.userId,
+          params.userId,
+        );
+        await tx.run(
+          "DELETE FROM pilot_skips WHERE user_id=? OR candidate_id=?",
+          params.userId,
+          params.userId,
+        );
         await tx.run(
           "DELETE FROM pilot_profiles WHERE user_id=?",
           params.userId,
@@ -1634,5 +1782,678 @@ export async function deleteAdminPilotShortageReason(
       targetUserId,
     );
     return Number(result.changes) > 0;
+  });
+}
+
+interface PilotActiveCaller {
+  user_id: string;
+  access_code_id: string;
+  profile_created: number;
+}
+
+type PilotCallerCheck =
+  | { ok: true; caller: PilotActiveCaller }
+  | { ok: false; code: "not_consented" | "profile_incomplete" };
+
+async function verifyActivePilotCaller(
+  q: Queries,
+  userId: string,
+): Promise<PilotCallerCheck> {
+  const participant = await q.get<{
+    consent_status: PilotConsentStatus;
+    access_code_id: string;
+  }>(
+    `SELECT pp.consent_status, pp.access_code_id
+     FROM pilot_participants pp
+     JOIN users u ON u.id=pp.user_id
+     WHERE pp.user_id=? AND u.banned=0`,
+    userId,
+  );
+  if (!participant || participant.consent_status !== "accepted") {
+    return { ok: false, code: "not_consented" };
+  }
+  const profile = await q.get<{ profile_complete: number; created: number }>(
+    "SELECT profile_complete, created FROM pilot_profiles WHERE user_id=?",
+    userId,
+  );
+  if (!profile || !profile.profile_complete) {
+    return { ok: false, code: "profile_incomplete" };
+  }
+  return {
+    ok: true,
+    caller: {
+      user_id: userId,
+      access_code_id: participant.access_code_id,
+      profile_created: profile.created,
+    },
+  };
+}
+
+interface ActiveSuggestedMatchRow {
+  match_id: string;
+  candidate_id: string;
+  candidate_name: string;
+  candidate_area: PilotArea;
+  candidate_email: string;
+}
+
+async function listActiveDisplayedSuggestions(
+  q: Queries,
+  userId: string,
+  ownProfileCreated: number,
+): Promise<ActiveSuggestedMatchRow[]> {
+  return q.all<ActiveSuggestedMatchRow>(
+    `SELECT m.id AS match_id, m.candidate_id, u2.name AS candidate_name,
+            pr2.area AS candidate_area, u2.email AS candidate_email
+     FROM pilot_matches m
+     JOIN users u2 ON u2.id=m.candidate_id
+     JOIN pilot_participants pp2 ON pp2.user_id=m.candidate_id
+     JOIN pilot_profiles pr2 ON pr2.user_id=m.candidate_id
+     WHERE m.participant_id=?
+       AND u2.banned=0 AND pp2.consent_status='accepted' AND pr2.profile_complete=1
+       AND m.created >= ? AND m.created >= pr2.created
+     ORDER BY m.display_order ASC, m.created ASC, m.id ASC
+     LIMIT 2`,
+    userId,
+    ownProfileCreated,
+  );
+}
+
+export type PilotSendInviteOutcome =
+  | { ok: true; invite: PilotSentInvite }
+  | {
+      ok: false;
+      code:
+        | "not_consented"
+        | "profile_incomplete"
+        | "not_in_suggestions"
+        | "already_skipped";
+    };
+
+export async function sendPilotInvite(
+  db: Database,
+  userId: string,
+  input: PilotDecisionInput,
+): Promise<PilotSendInviteOutcome> {
+  const timestamp = now();
+  return db.write(async (tx) => {
+    const check = await verifyActivePilotCaller(tx, userId);
+    if (!check.ok) return check;
+    const { caller } = check;
+
+    const existingInvite = await tx.get<{
+      id: string;
+      match_id: string;
+      recipient_id: string;
+      recipient_name: string;
+      recipient_area: PilotArea;
+      recipient_email: string;
+      status: PilotInviteStatus;
+      sender_reason: string;
+      explanation_understanding: PilotExplanationUnderstanding | null;
+      created: number;
+      responded_at: number | null;
+      updated: number;
+    }>(
+      `SELECT i.id, i.match_id, i.recipient_id, u2.name AS recipient_name,
+              pr2.area AS recipient_area, u2.email AS recipient_email,
+              i.status, i.sender_reason, i.explanation_understanding,
+              i.created, i.responded_at, i.updated
+       FROM pilot_invites i
+       JOIN pilot_matches m ON m.id=i.match_id
+       JOIN users u2 ON u2.id=i.recipient_id
+       JOIN pilot_participants pp2 ON pp2.user_id=i.recipient_id
+       JOIN pilot_profiles pr2 ON pr2.user_id=i.recipient_id
+       WHERE i.match_id=? AND i.sender_id=?
+         AND u2.banned=0 AND pp2.consent_status='accepted' AND pr2.profile_complete=1
+         AND m.created >= ? AND m.created >= pr2.created`,
+      input.match_id,
+      userId,
+      caller.profile_created,
+    );
+    if (existingInvite) {
+      const invite: PilotSentInvite = {
+        id: existingInvite.id,
+        match_id: existingInvite.match_id,
+        recipient_id: existingInvite.recipient_id,
+        recipient_name: existingInvite.recipient_name,
+        recipient_area: existingInvite.recipient_area,
+        status: existingInvite.status,
+        sender_reason: existingInvite.sender_reason,
+        explanation_understanding: existingInvite.explanation_understanding,
+        created: existingInvite.created,
+        responded_at: existingInvite.responded_at,
+        updated: existingInvite.updated,
+      };
+      if (existingInvite.status === "accepted") {
+        invite.contact_email = existingInvite.recipient_email;
+      }
+      return { ok: true, invite };
+    }
+
+    const displayed = await listActiveDisplayedSuggestions(
+      tx,
+      userId,
+      caller.profile_created,
+    );
+    const target = displayed.find((row) => row.match_id === input.match_id);
+    if (!target) {
+      return { ok: false, code: "not_in_suggestions" };
+    }
+
+    const existingSkip = await tx.get<{ id: string }>(
+      "SELECT id FROM pilot_skips WHERE match_id=? AND user_id=?",
+      input.match_id,
+      userId,
+    );
+    if (existingSkip) {
+      return { ok: false, code: "already_skipped" };
+    }
+
+    const id = uid();
+    await tx.run(
+      `INSERT INTO pilot_invites(
+         id, match_id, sender_id, recipient_id, status, sender_reason,
+         explanation_understanding, recipient_reason, created, responded_at, updated
+       ) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+      id,
+      target.match_id,
+      userId,
+      target.candidate_id,
+      "pending",
+      input.reason,
+      input.explanation_understanding,
+      "",
+      timestamp,
+      null,
+      timestamp,
+    );
+
+    await recordPilotEvent(tx, {
+      eventName: "invite_sent",
+      userId,
+      accessCodeId: caller.access_code_id,
+      metadata: {
+        invite_id: id,
+        match_id: target.match_id,
+        status: "pending",
+      },
+      timestamp,
+    });
+
+    return {
+      ok: true,
+      invite: {
+        id,
+        match_id: target.match_id,
+        recipient_id: target.candidate_id,
+        recipient_name: target.candidate_name,
+        recipient_area: target.candidate_area,
+        status: "pending",
+        sender_reason: input.reason,
+        explanation_understanding: input.explanation_understanding,
+        created: timestamp,
+        responded_at: null,
+        updated: timestamp,
+      },
+    };
+  });
+}
+
+export type PilotSkipOutcome =
+  | { ok: true; skip: PilotSkipRecord }
+  | {
+      ok: false;
+      code:
+        | "not_consented"
+        | "profile_incomplete"
+        | "not_in_suggestions"
+        | "already_invited";
+    };
+
+export async function skipPilotSuggestion(
+  db: Database,
+  userId: string,
+  input: PilotDecisionInput,
+): Promise<PilotSkipOutcome> {
+  const timestamp = now();
+  return db.write(async (tx) => {
+    const check = await verifyActivePilotCaller(tx, userId);
+    if (!check.ok) return check;
+    const { caller } = check;
+
+    const existingSkip = await tx.get<PilotSkipRecord>(
+      `SELECT s.id, s.match_id, s.candidate_id, u2.name AS candidate_name,
+              pr2.area AS candidate_area, s.reason, s.explanation_understanding,
+              s.created, s.updated
+       FROM pilot_skips s
+       JOIN pilot_matches m ON m.id=s.match_id
+       JOIN users u2 ON u2.id=s.candidate_id
+       JOIN pilot_participants pp2 ON pp2.user_id=s.candidate_id
+       JOIN pilot_profiles pr2 ON pr2.user_id=s.candidate_id
+       WHERE s.match_id=? AND s.user_id=?
+         AND u2.banned=0 AND pp2.consent_status='accepted' AND pr2.profile_complete=1
+         AND m.created >= ? AND m.created >= pr2.created`,
+      input.match_id,
+      userId,
+      caller.profile_created,
+    );
+    if (existingSkip) {
+      return { ok: true, skip: existingSkip };
+    }
+
+    const displayed = await listActiveDisplayedSuggestions(
+      tx,
+      userId,
+      caller.profile_created,
+    );
+    const target = displayed.find((row) => row.match_id === input.match_id);
+    if (!target) {
+      return { ok: false, code: "not_in_suggestions" };
+    }
+
+    const existingInvite = await tx.get<{ id: string }>(
+      "SELECT id FROM pilot_invites WHERE match_id=? AND sender_id=?",
+      input.match_id,
+      userId,
+    );
+    if (existingInvite) {
+      return { ok: false, code: "already_invited" };
+    }
+
+    const id = uid();
+    await tx.run(
+      `INSERT INTO pilot_skips(
+         id, match_id, user_id, candidate_id, reason, explanation_understanding, created, updated
+       ) VALUES(?,?,?,?,?,?,?,?)`,
+      id,
+      target.match_id,
+      userId,
+      target.candidate_id,
+      input.reason,
+      input.explanation_understanding,
+      timestamp,
+      timestamp,
+    );
+
+    await recordPilotEvent(tx, {
+      eventName: "suggestion_skipped",
+      userId,
+      accessCodeId: caller.access_code_id,
+      metadata: {
+        skip_id: id,
+        match_id: target.match_id,
+      },
+      timestamp,
+    });
+
+    return {
+      ok: true,
+      skip: {
+        id,
+        match_id: target.match_id,
+        candidate_id: target.candidate_id,
+        candidate_name: target.candidate_name,
+        candidate_area: target.candidate_area,
+        reason: input.reason,
+        explanation_understanding: input.explanation_understanding,
+        created: timestamp,
+        updated: timestamp,
+      },
+    };
+  });
+}
+
+export type PilotInvitesListOutcome =
+  | {
+      ok: true;
+      sent: PilotSentInvite[];
+      received: PilotReceivedInvite[];
+      skips: PilotSkipRecord[];
+    }
+  | { ok: false; code: "not_consented" | "profile_incomplete" };
+
+export async function listOwnPilotInvites(
+  q: Queries,
+  userId: string,
+): Promise<PilotInvitesListOutcome> {
+  const check = await verifyActivePilotCaller(q, userId);
+  if (!check.ok) return check;
+  const { caller } = check;
+
+  const sentRows = await q.all<{
+    id: string;
+    match_id: string;
+    recipient_id: string;
+    recipient_name: string;
+    recipient_area: PilotArea;
+    recipient_email: string;
+    status: PilotInviteStatus;
+    sender_reason: string;
+    explanation_understanding: PilotExplanationUnderstanding | null;
+    created: number;
+    responded_at: number | null;
+    updated: number;
+  }>(
+    `SELECT i.id, i.match_id, i.recipient_id, u2.name AS recipient_name,
+            pr2.area AS recipient_area, u2.email AS recipient_email,
+            i.status, i.sender_reason, i.explanation_understanding,
+            i.created, i.responded_at, i.updated
+     FROM pilot_invites i
+     JOIN pilot_matches m ON m.id=i.match_id
+     JOIN users u2 ON u2.id=i.recipient_id
+     JOIN pilot_participants pp2 ON pp2.user_id=i.recipient_id
+     JOIN pilot_profiles pr2 ON pr2.user_id=i.recipient_id
+     WHERE i.sender_id=?
+       AND u2.banned=0 AND pp2.consent_status='accepted' AND pr2.profile_complete=1
+       AND m.created >= ? AND m.created >= pr2.created
+     ORDER BY i.created DESC, i.id ASC`,
+    userId,
+    caller.profile_created,
+  );
+
+  const sent: PilotSentInvite[] = sentRows.map((row) => {
+    const item: PilotSentInvite = {
+      id: row.id,
+      match_id: row.match_id,
+      recipient_id: row.recipient_id,
+      recipient_name: row.recipient_name,
+      recipient_area: row.recipient_area,
+      status: row.status,
+      sender_reason: row.sender_reason,
+      explanation_understanding: row.explanation_understanding,
+      created: row.created,
+      responded_at: row.responded_at,
+      updated: row.updated,
+    };
+    if (row.status === "accepted") {
+      item.contact_email = row.recipient_email;
+    }
+    return item;
+  });
+
+  const receivedRows = await q.all<{
+    id: string;
+    match_id: string;
+    sender_id: string;
+    sender_name: string;
+    sender_email: string;
+    housing_status: PilotHousingStatus;
+    move_in_days: number;
+    budget_min: number;
+    budget_max: number;
+    area: PilotArea;
+    habits: string;
+    tolerances: string;
+    gender: PilotGender;
+    preferred_gender: PilotPreferredGender;
+    smoking: number;
+    no_smoking: number;
+    pets: number;
+    no_pets: number;
+    must_have_note: string;
+    school: string;
+    bio: string;
+    status: PilotInviteStatus;
+    recipient_reason: string;
+    created: number;
+    responded_at: number | null;
+    updated: number;
+  }>(
+    `SELECT i.id, i.match_id, i.sender_id, u1.name AS sender_name, u1.email AS sender_email,
+            pr1.housing_status, pr1.move_in_days, pr1.budget_min, pr1.budget_max, pr1.area,
+            pr1.habits, pr1.tolerances, pr1.gender, pr1.preferred_gender,
+            pr1.smoking, pr1.no_smoking, pr1.pets, pr1.no_pets,
+            pr1.must_have_note, pr1.school, pr1.bio,
+            i.status, i.recipient_reason, i.created, i.responded_at, i.updated
+     FROM pilot_invites i
+     JOIN pilot_matches m ON m.id=i.match_id
+     JOIN users u1 ON u1.id=i.sender_id
+     JOIN pilot_participants pp1 ON pp1.user_id=i.sender_id
+     JOIN pilot_profiles pr1 ON pr1.user_id=i.sender_id
+     WHERE i.recipient_id=?
+       AND u1.banned=0 AND pp1.consent_status='accepted' AND pr1.profile_complete=1
+       AND m.created >= pr1.created AND m.created >= ?
+     ORDER BY i.created DESC, i.id ASC`,
+    userId,
+    caller.profile_created,
+  );
+
+  const received: PilotReceivedInvite[] = receivedRows.map((row) => {
+    const item: PilotReceivedInvite = {
+      id: row.id,
+      match_id: row.match_id,
+      sender_id: row.sender_id,
+      sender_name: row.sender_name,
+      sender_area: row.area,
+      sender_profile: {
+        user_id: row.sender_id,
+        name: row.sender_name,
+        housing_status: row.housing_status,
+        move_in_days: row.move_in_days,
+        budget_min: row.budget_min,
+        budget_max: row.budget_max,
+        area: row.area,
+        habits: JSON.parse(row.habits) as Ratings,
+        tolerances: JSON.parse(row.tolerances) as Tolerances,
+        gender: row.gender,
+        preferred_gender: row.preferred_gender,
+        smoking: Boolean(row.smoking),
+        no_smoking: Boolean(row.no_smoking),
+        pets: Boolean(row.pets),
+        no_pets: Boolean(row.no_pets),
+        must_have_note: row.must_have_note,
+        school: row.school,
+        bio: row.bio,
+      },
+      status: row.status,
+      recipient_reason: row.recipient_reason,
+      created: row.created,
+      responded_at: row.responded_at,
+      updated: row.updated,
+    };
+    if (row.status === "accepted") {
+      item.contact_email = row.sender_email;
+    }
+    return item;
+  });
+
+  const skips = await q.all<PilotSkipRecord>(
+    `SELECT s.id, s.match_id, s.candidate_id, u2.name AS candidate_name,
+            pr2.area AS candidate_area, s.reason, s.explanation_understanding,
+            s.created, s.updated
+     FROM pilot_skips s
+     JOIN pilot_matches m ON m.id=s.match_id
+     JOIN users u2 ON u2.id=s.candidate_id
+     JOIN pilot_participants pp2 ON pp2.user_id=s.candidate_id
+     JOIN pilot_profiles pr2 ON pr2.user_id=s.candidate_id
+     WHERE s.user_id=?
+       AND u2.banned=0 AND pp2.consent_status='accepted' AND pr2.profile_complete=1
+       AND m.created >= ? AND m.created >= pr2.created
+     ORDER BY s.created DESC, s.id ASC`,
+    userId,
+    caller.profile_created,
+  );
+
+  return { ok: true, sent, received, skips };
+}
+
+export type PilotRespondInviteOutcome =
+  | { ok: true; invite: PilotReceivedInvite }
+  | {
+      ok: false;
+      code:
+        | "not_consented"
+        | "profile_incomplete"
+        | "not_found"
+        | "forbidden"
+        | "ineligible_pair"
+        | "already_finalized";
+    };
+
+export async function respondToPilotInvite(
+  db: Database,
+  userId: string,
+  inviteId: string,
+  input: PilotInviteRespondInput,
+): Promise<PilotRespondInviteOutcome> {
+  const timestamp = now();
+  const nextStatus: PilotInviteStatus =
+    input.decision === "accept" ? "accepted" : "declined";
+  return db.write(async (tx) => {
+    const check = await verifyActivePilotCaller(tx, userId);
+    if (!check.ok) return check;
+    const { caller } = check;
+
+    const existing = await tx.get<{
+      id: string;
+      match_id: string;
+      sender_id: string;
+      recipient_id: string;
+      status: PilotInviteStatus;
+      recipient_reason: string;
+      created: number;
+      responded_at: number | null;
+      updated: number;
+    }>(
+      `SELECT id, match_id, sender_id, recipient_id, status, recipient_reason, created, responded_at, updated
+       FROM pilot_invites WHERE id=?`,
+      inviteId,
+    );
+    if (!existing) return { ok: false, code: "not_found" };
+    if (existing.recipient_id !== userId) return { ok: false, code: "forbidden" };
+
+    const senderRow = await tx.get<{
+      sender_name: string;
+      sender_email: string;
+      housing_status: PilotHousingStatus;
+      move_in_days: number;
+      budget_min: number;
+      budget_max: number;
+      area: PilotArea;
+      habits: string;
+      tolerances: string;
+      gender: PilotGender;
+      preferred_gender: PilotPreferredGender;
+      smoking: number;
+      no_smoking: number;
+      pets: number;
+      no_pets: number;
+      must_have_note: string;
+      school: string;
+      bio: string;
+      profile_created: number;
+      match_created: number;
+    }>(
+      `SELECT u1.name AS sender_name, u1.email AS sender_email,
+              pr1.housing_status, pr1.move_in_days, pr1.budget_min, pr1.budget_max, pr1.area,
+              pr1.habits, pr1.tolerances, pr1.gender, pr1.preferred_gender,
+              pr1.smoking, pr1.no_smoking, pr1.pets, pr1.no_pets,
+              pr1.must_have_note, pr1.school, pr1.bio,
+              pr1.created AS profile_created, m.created AS match_created
+       FROM pilot_matches m
+       JOIN users u1 ON u1.id=m.participant_id
+       JOIN pilot_participants pp1 ON pp1.user_id=m.participant_id
+       JOIN pilot_profiles pr1 ON pr1.user_id=m.participant_id
+       WHERE m.id=? AND m.participant_id=? AND m.candidate_id=?
+         AND u1.banned=0 AND pp1.consent_status='accepted' AND pr1.profile_complete=1`,
+      existing.match_id,
+      existing.sender_id,
+      existing.recipient_id,
+    );
+    if (
+      !senderRow ||
+      senderRow.match_created < senderRow.profile_created ||
+      senderRow.match_created < caller.profile_created
+    ) {
+      return { ok: false, code: "ineligible_pair" };
+    }
+
+    const buildReceived = (
+      status: PilotInviteStatus,
+      recipientReason: string,
+      respondedAt: number | null,
+      updated: number,
+    ): PilotReceivedInvite => {
+      const item: PilotReceivedInvite = {
+        id: existing.id,
+        match_id: existing.match_id,
+        sender_id: existing.sender_id,
+        sender_name: senderRow.sender_name,
+        sender_area: senderRow.area,
+        sender_profile: {
+          user_id: existing.sender_id,
+          name: senderRow.sender_name,
+          housing_status: senderRow.housing_status,
+          move_in_days: senderRow.move_in_days,
+          budget_min: senderRow.budget_min,
+          budget_max: senderRow.budget_max,
+          area: senderRow.area,
+          habits: JSON.parse(senderRow.habits) as Ratings,
+          tolerances: JSON.parse(senderRow.tolerances) as Tolerances,
+          gender: senderRow.gender,
+          preferred_gender: senderRow.preferred_gender,
+          smoking: Boolean(senderRow.smoking),
+          no_smoking: Boolean(senderRow.no_smoking),
+          pets: Boolean(senderRow.pets),
+          no_pets: Boolean(senderRow.no_pets),
+          must_have_note: senderRow.must_have_note,
+          school: senderRow.school,
+          bio: senderRow.bio,
+        },
+        status,
+        recipient_reason: recipientReason,
+        created: existing.created,
+        responded_at: respondedAt,
+        updated,
+      };
+      if (status === "accepted") {
+        item.contact_email = senderRow.sender_email;
+      }
+      return item;
+    };
+
+    if (existing.status !== "pending") {
+      if (existing.status === nextStatus) {
+        return {
+          ok: true,
+          invite: buildReceived(
+            existing.status,
+            existing.recipient_reason,
+            existing.responded_at,
+            existing.updated,
+          ),
+        };
+      }
+      return { ok: false, code: "already_finalized" };
+    }
+
+    await tx.run(
+      `UPDATE pilot_invites
+       SET status=?, recipient_reason=?, responded_at=?, updated=?
+       WHERE id=?`,
+      nextStatus,
+      input.reason,
+      timestamp,
+      timestamp,
+      existing.id,
+    );
+
+    await recordPilotEvent(tx, {
+      eventName: nextStatus === "accepted" ? "invite_accepted" : "invite_declined",
+      userId,
+      accessCodeId: caller.access_code_id,
+      metadata: {
+        invite_id: existing.id,
+        match_id: existing.match_id,
+        status: nextStatus,
+      },
+      timestamp,
+    });
+
+    return {
+      ok: true,
+      invite: buildReceived(nextStatus, input.reason, timestamp, timestamp),
+    };
   });
 }

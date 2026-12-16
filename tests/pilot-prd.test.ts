@@ -667,7 +667,7 @@ test("Pilot additive schema works idempotently with initializeCloudSchema on in-
     await initializeCloudSchema(client);
     const tables = await client.execute(
       `SELECT name FROM sqlite_master
-       WHERE type='table' AND name IN ('pilot_access_codes','pilot_participants','pilot_profiles','pilot_matches','pilot_ab_assignments','pilot_shortage_notes','pilot_events')
+       WHERE type='table' AND name IN ('pilot_access_codes','pilot_participants','pilot_profiles','pilot_matches','pilot_ab_assignments','pilot_shortage_notes','pilot_invites','pilot_skips','pilot_events')
        ORDER BY name ASC`,
     );
     assert.deepEqual(
@@ -676,10 +676,12 @@ test("Pilot additive schema works idempotently with initializeCloudSchema on in-
         "pilot_ab_assignments",
         "pilot_access_codes",
         "pilot_events",
+        "pilot_invites",
         "pilot_matches",
         "pilot_participants",
         "pilot_profiles",
         "pilot_shortage_notes",
+        "pilot_skips",
       ],
     );
     const cols = await client.execute("PRAGMA table_info(pilot_participants)");
@@ -1840,4 +1842,451 @@ test("Pilot A/B immutability: same-user concurrency, 3rd match, drop below 2 (ex
     restoredRes.suggestions.map((s) => s.candidate.user_id),
     [c3Me.user.id, c4Me.user.id],
   );
+});
+
+type PilotInvitesBox = {
+  sent: {
+    id: string;
+    match_id: string;
+    recipient_id: string;
+    status: "pending" | "accepted" | "declined";
+    sender_reason: string;
+    explanation_understanding: string | null;
+    contact_email?: string;
+  }[];
+  received: {
+    id: string;
+    match_id: string;
+    sender_id: string;
+    status: "pending" | "accepted" | "declined";
+    recipient_reason: string;
+    sender_profile: Record<string, unknown>;
+    contact_email?: string;
+  }[];
+  skips: {
+    id: string;
+    match_id: string;
+    candidate_id: string;
+    reason: string;
+    explanation_understanding: string | null;
+  }[];
+};
+
+test("Pilot invites & skips: auth/profile gates, displayed-suggestion-only target, and skip privacy", async (t) => {
+  const { database, session } = await setup(t);
+  const guest = session();
+  const admin = session();
+  const userA = session();
+  const userPending = session();
+  const userDeclined = session();
+  const userNoProfile = session();
+  const userBanned = session();
+  const cand1 = session();
+  const cand2 = session();
+  const cand3 = session();
+  const unrelated = session();
+
+  const adminMe = await register(admin, "Admin Inv Gate", "admin-inv-gate");
+  database.run("UPDATE users SET is_admin=1 WHERE id=?", adminMe.user.id);
+  const aMe = await register(userA, "An Moi Thu", "inv-a");
+  await register(userPending, "Pending Inv", "inv-pending");
+  await register(userDeclined, "Declined Inv", "inv-declined");
+  await register(userNoProfile, "NoProf Inv", "inv-noprof");
+  const bannedMe = await register(userBanned, "Banned Inv", "inv-banned");
+  const c1Me = await register(cand1, "Ung Vien 1", "inv-c1");
+  const c2Me = await register(cand2, "Ung Vien 2", "inv-c2");
+  const c3Me = await register(cand3, "Ung Vien 3", "inv-c3");
+  const unMe = await register(unrelated, "Nguoi Ngoai", "inv-unrelated");
+
+  const { code } = await admin<{ code: string }>("POST", "/admin/pilot/codes", {
+    label: "Dot 4a Gate",
+  });
+
+  // Guest blocked (401).
+  await guest("GET", "/pilot/invites", undefined, 401);
+  await guest("POST", "/pilot/invites", { match_id: "x" }, 401);
+  await guest("POST", "/pilot/skips", { match_id: "x" }, 401);
+  await guest("POST", "/pilot/invites/x/respond", { decision: "accept" }, 401);
+
+  // Pending, declined, incomplete profile, banned blocked.
+  await userPending("GET", "/pilot/invites", undefined, 403);
+  await userPending("POST", "/pilot/invites", {}, 403);
+  await userPending("POST", "/pilot/skips", {}, 403);
+  await userPending("POST", "/pilot/invites/x/respond", {}, 403);
+
+  await userDeclined("POST", "/pilot/consent", { invite_code: code, consent: false });
+  await userDeclined("GET", "/pilot/invites", undefined, 403);
+  await userDeclined("POST", "/pilot/invites", { match_id: "x" }, 403);
+
+  await userNoProfile("POST", "/pilot/consent", { invite_code: code, consent: true });
+  await userNoProfile("GET", "/pilot/invites", undefined, 400);
+  await userNoProfile("POST", "/pilot/invites", { match_id: "x" }, 400);
+  await userNoProfile("POST", "/pilot/skips", { match_id: "x" }, 400);
+
+  await userBanned("POST", "/pilot/consent", { invite_code: code, consent: true });
+  await userBanned("PUT", "/pilot/profile", samplePilotProfile({ area: "Hà Đông" }));
+  database.run("UPDATE users SET banned=1 WHERE id=?", bannedMe.user.id);
+  await userBanned("GET", "/pilot/invites", undefined, 403);
+  await userBanned("POST", "/pilot/invites", { match_id: "x" }, 403);
+
+  // Setup eligible A, C1, C2, C3, and Unrelated.
+  for (const sess of [userA, cand1, cand2, cand3, unrelated]) {
+    await sess("POST", "/pilot/consent", { invite_code: code, consent: true });
+    await sess("PUT", "/pilot/profile", samplePilotProfile({ area: "Hà Đông" }));
+  }
+
+  // Create 3 matches for A (only top 2 are displayed in suggestions) + 1 match for C1->Unrelated.
+  const m1 = await admin<{ match: { id: string } }>(
+    "POST",
+    "/admin/pilot/matches",
+    sampleManualMatch(aMe.user.id, c1Me.user.id, { display_order: 1 }),
+  );
+  await admin(
+    "POST",
+    "/admin/pilot/matches",
+    sampleManualMatch(aMe.user.id, c2Me.user.id, { display_order: 2 }),
+  );
+  const m3 = await admin<{ match: { id: string } }>(
+    "POST",
+    "/admin/pilot/matches",
+    sampleManualMatch(aMe.user.id, c3Me.user.id, { display_order: 3 }),
+  );
+  const mOther = await admin<{ match: { id: string } }>(
+    "POST",
+    "/admin/pilot/matches",
+    sampleManualMatch(c1Me.user.id, unMe.user.id, { display_order: 1 }),
+  );
+
+  // A cannot invite or skip match #3 (not in current top 2 suggestions), non-existent match, or another user's match.
+  await userA("POST", "/pilot/invites", { match_id: m3.match.id }, 403);
+  await userA("POST", "/pilot/skips", { match_id: m3.match.id }, 403);
+  await userA("POST", "/pilot/invites", { match_id: mOther.match.id }, 403);
+  await userA("POST", "/pilot/invites", { match_id: "nonexistent-match-id" }, 403);
+
+  // Skip on m1 creates NO invite, hides private reason from C1 and pilot_events, and is idempotent.
+  const privateSkipReason = "Ly-do-bo-qua-rieng-tu-4a-111";
+  const skipped = await userA<{ skip: { id: string; match_id: string; reason: string; explanation_understanding: string | null } }>(
+    "POST",
+    "/pilot/skips",
+    {
+      match_id: m1.match.id,
+      reason: privateSkipReason,
+      explanation_understanding: "very_clear",
+    },
+  );
+  assert.equal(skipped.skip.match_id, m1.match.id);
+  assert.equal(skipped.skip.reason, privateSkipReason);
+  assert.equal(skipped.skip.explanation_understanding, "very_clear");
+  assert(!JSON.stringify(skipped).includes("@pilot.test"));
+  assert.equal(database.count("SELECT COUNT(*) FROM pilot_invites"), 0);
+  assert.equal(database.count("SELECT COUNT(*) FROM invites"), 0);
+
+  // Repeat skip is idempotent (no duplicate skip or event).
+  const skippedRepeat = await userA<{ skip: { id: string } }>("POST", "/pilot/skips", {
+    match_id: m1.match.id,
+    reason: "Changed reason ignored on repeat",
+  });
+  assert.equal(skippedRepeat.skip.id, skipped.skip.id);
+  assert.equal(
+    database.count("SELECT COUNT(*) FROM pilot_events WHERE event_name='suggestion_skipped'"),
+    1,
+  );
+
+  // Cannot send invite to an already-skipped match (409).
+  await userA("POST", "/pilot/invites", { match_id: m1.match.id }, 409);
+
+  // C1 sees ZERO invites and ZERO knowledge of A's skip or reason.
+  const c1Box = await cand1<PilotInvitesBox>("GET", "/pilot/invites");
+  assert.deepEqual(c1Box, { sent: [], received: [], skips: [] });
+  assert(!JSON.stringify(c1Box).includes(privateSkipReason));
+
+  // pilot_events does not leak private skip reason or emails.
+  const skipEvents = database.all<{ metadata: string }>(
+    "SELECT metadata FROM pilot_events WHERE event_name='suggestion_skipped'",
+  );
+  assert(!JSON.stringify(skipEvents).includes(privateSkipReason));
+  assert(!JSON.stringify(skipEvents).includes("@pilot.test"));
+});
+
+test("Pilot invites: lifecycle, recipient-only response, reciprocal invites separate, mutual-consent-only email reveal", async (t) => {
+  const { database, session } = await setup(t);
+  const admin = session();
+  const userA = session();
+  const userB = session();
+  const userC = session();
+
+  const adminMe = await register(admin, "Admin Inv Life", "admin-inv-life");
+  database.run("UPDATE users SET is_admin=1 WHERE id=?", adminMe.user.id);
+  const aMe = await register(userA, "An Gui Loi Moi", "life-a");
+  const bMe = await register(userB, "Binh Nhan Loi Moi", "life-b");
+  const cMe = await register(userC, "Chi Tu Choi", "life-c");
+  const legacyEventsBefore = database.count("SELECT COUNT(*) FROM events");
+
+  const { code } = await admin<{ code: string }>("POST", "/admin/pilot/codes", {
+    label: "Dot 4a Lifecycle",
+  });
+  for (const sess of [userA, userB, userC]) {
+    await sess("POST", "/pilot/consent", { invite_code: code, consent: true });
+    await sess("PUT", "/pilot/profile", samplePilotProfile({ area: "Hà Đông" }));
+  }
+
+  const mAB = await admin<{ match: { id: string } }>(
+    "POST",
+    "/admin/pilot/matches",
+    sampleManualMatch(aMe.user.id, bMe.user.id, { display_order: 1 }),
+  );
+  const mAC = await admin<{ match: { id: string } }>(
+    "POST",
+    "/admin/pilot/matches",
+    sampleManualMatch(aMe.user.id, cMe.user.id, { display_order: 2 }),
+  );
+  const mBA = await admin<{ match: { id: string } }>(
+    "POST",
+    "/admin/pilot/matches",
+    sampleManualMatch(bMe.user.id, aMe.user.id, { display_order: 1 }),
+  );
+
+  // Suggestions never contain email.
+  const aSugg = await userA<SuggestionsPayload>("GET", "/pilot/suggestions");
+  assert(!JSON.stringify(aSugg).includes("@pilot.test"));
+  assert(!JSON.stringify(aSugg).includes("contact_email"));
+
+  // A sends invite to B (with private sender reason & understanding answer).
+  const senderReasonAB = "Hop-gio-giac-va-ngan-sach-4a-222";
+  const sentAB = await userA<{ invite: PilotInvitesBox["sent"][0] }>("POST", "/pilot/invites", {
+    match_id: mAB.match.id,
+    reason: senderReasonAB,
+    explanation_understanding: "somewhat_clear",
+  });
+  assert.equal(sentAB.invite.status, "pending");
+  assert.equal(sentAB.invite.sender_reason, senderReasonAB);
+  assert.equal(sentAB.invite.explanation_understanding, "somewhat_clear");
+  assert(!("contact_email" in sentAB.invite));
+  assert(!JSON.stringify(sentAB).includes("@pilot.test"));
+
+  // Repeat send by A is idempotent (no duplicate invite or event).
+  const sentABRepeat = await userA<{ invite: PilotInvitesBox["sent"][0] }>("POST", "/pilot/invites", {
+    match_id: mAB.match.id,
+  });
+  assert.equal(sentABRepeat.invite.id, sentAB.invite.id);
+  assert.equal(
+    database.count(
+      "SELECT COUNT(*) FROM pilot_events WHERE user_id=? AND event_name='invite_sent'",
+      aMe.user.id,
+    ),
+    1,
+  );
+  // Cannot skip an already-invited match (409).
+  await userA("POST", "/pilot/skips", { match_id: mAB.match.id }, 409);
+
+  // Reciprocal invite: B also sends invite to A -> TWO separate pending invites, NOT auto-accepted, NO email yet!
+  const sentBA = await userB<{ invite: PilotInvitesBox["sent"][0] }>("POST", "/pilot/invites", {
+    match_id: mBA.match.id,
+  });
+  assert.notEqual(sentBA.invite.id, sentAB.invite.id);
+  assert.equal(sentBA.invite.status, "pending");
+  assert.equal(sentBA.invite.explanation_understanding, null);
+
+  const aBoxPending = await userA<PilotInvitesBox>("GET", "/pilot/invites");
+  const bBoxPending = await userB<PilotInvitesBox>("GET", "/pilot/invites");
+  assert.equal(aBoxPending.sent[0].status, "pending");
+  assert.equal(aBoxPending.received[0].status, "pending");
+  assert.equal(bBoxPending.sent[0].status, "pending");
+  assert.equal(bBoxPending.received[0].status, "pending");
+  assert(!JSON.stringify(aBoxPending).includes("@pilot.test"));
+  assert(!JSON.stringify(bBoxPending).includes("@pilot.test"));
+  assert(!JSON.stringify(bBoxPending).includes(senderReasonAB));
+
+  // Sender A and third-party C are blocked (403) from responding to inviteAB.
+  await userA("POST", `/pilot/invites/${sentAB.invite.id}/respond`, { decision: "accept" }, 403);
+  await userC("POST", `/pilot/invites/${sentAB.invite.id}/respond`, { decision: "accept" }, 403);
+
+  // Decline path: A invites C, C declines with private reason -> NO email revealed, cannot later accept (409).
+  const sentAC = await userA<{ invite: PilotInvitesBox["sent"][0] }>("POST", "/pilot/invites", {
+    match_id: mAC.match.id,
+  });
+  const declineReasonC = "Khac-khung-gio-ngu-4a-333";
+  const declinedAC = await userC<{ invite: PilotInvitesBox["received"][0] }>(
+    "POST",
+    `/pilot/invites/${sentAC.invite.id}/respond`,
+    { decision: "decline", reason: declineReasonC },
+  );
+  assert.equal(declinedAC.invite.status, "declined");
+  assert(!("contact_email" in declinedAC.invite));
+  assert(!JSON.stringify(declinedAC).includes("@pilot.test"));
+  // Repeat decline is idempotent; trying to accept finalized invite fails with 409.
+  await userC("POST", `/pilot/invites/${sentAC.invite.id}/respond`, { decision: "decline" });
+  assert.equal(
+    database.count("SELECT COUNT(*) FROM pilot_events WHERE event_name='invite_declined'"),
+    1,
+  );
+  await userC("POST", `/pilot/invites/${sentAC.invite.id}/respond`, { decision: "accept" }, 409);
+
+  // A sees declined status on AC without C's email or C's private decline reason.
+  const aBoxAfterDecline = await userA<PilotInvitesBox>("GET", "/pilot/invites");
+  const acEntry = aBoxAfterDecline.sent.find((x) => x.id === sentAC.invite.id);
+  assert.equal(acEntry?.status, "declined");
+  assert(!("contact_email" in (acEntry ?? {})));
+  assert(!JSON.stringify(aBoxAfterDecline).includes(declineReasonC));
+
+  // Accept path: B accepts inviteAB -> email revealed ONLY for inviteAB to A and B!
+  const acceptedAB = await userB<{ invite: PilotInvitesBox["received"][0] }>(
+    "POST",
+    `/pilot/invites/${sentAB.invite.id}/respond`,
+    { decision: "accept" },
+  );
+  assert.equal(acceptedAB.invite.status, "accepted");
+  assert.equal(acceptedAB.invite.contact_email, aMe.user.email);
+
+  // Repeat accept is idempotent (1 event); trying to decline finalized invite fails with 409.
+  await userB("POST", `/pilot/invites/${sentAB.invite.id}/respond`, { decision: "accept" });
+  assert.equal(
+    database.count("SELECT COUNT(*) FROM pilot_events WHERE event_name='invite_accepted'"),
+    1,
+  );
+  await userB("POST", `/pilot/invites/${sentAB.invite.id}/respond`, { decision: "decline" }, 409);
+
+  // A sees B's email on accepted inviteAB; B's separate reciprocal inviteBA stays pending with NO email.
+  const aBoxAccepted = await userA<PilotInvitesBox>("GET", "/pilot/invites");
+  const abSent = aBoxAccepted.sent.find((x) => x.id === sentAB.invite.id);
+  const baRecv = aBoxAccepted.received.find((x) => x.id === sentBA.invite.id);
+  assert.equal(abSent?.status, "accepted");
+  assert.equal(abSent?.contact_email, bMe.user.email);
+  assert.equal(baRecv?.status, "pending");
+  assert(!("contact_email" in (baRecv ?? {})));
+
+  // Third party C and Admin NEVER see any emails.
+  const cBox = await userC<PilotInvitesBox>("GET", "/pilot/invites");
+  assert(!JSON.stringify(cBox).includes(aMe.user.email));
+  assert(!JSON.stringify(cBox).includes(bMe.user.email));
+  for (const adminPath of [
+    "/admin/pilot/participants",
+    "/admin/pilot/profiles",
+    "/admin/pilot/matches",
+  ]) {
+    const adminRes = await admin<Record<string, unknown>>("GET", adminPath);
+    assert(!JSON.stringify(adminRes).includes("@pilot.test"), `Email leaked in ${adminPath}`);
+  }
+
+  // pilot_events contain zero emails or private reason texts; legacy invites/events untouched.
+  const allPilotEvents = database.all<{ event_name: string; metadata: string }>(
+    "SELECT event_name, metadata FROM pilot_events",
+  );
+  const eventsJson = JSON.stringify(allPilotEvents);
+  for (const leak of ["@pilot.test", senderReasonAB, declineReasonC]) {
+    assert(!eventsJson.includes(leak), `Sensitive data leaked in pilot_events: ${leak}`);
+  }
+  assert.equal(database.count("SELECT COUNT(*) FROM invites"), 0);
+  assert.equal(database.count("SELECT COUNT(*) FROM events"), legacyEventsBefore);
+});
+
+test("Pilot invites: withdrawal deletes invites/skips atomically and ban revokes email access", async (t) => {
+  const { database, session } = await setup(t);
+  const admin = session();
+  const userA = session();
+  const userB = session();
+  const userC = session();
+
+  const adminMe = await register(admin, "Admin Inv Revoke", "admin-inv-rev");
+  database.run("UPDATE users SET is_admin=1 WHERE id=?", adminMe.user.id);
+  const aMe = await register(userA, "An Rut Dong Y", "rev-a");
+  const bMe = await register(userB, "Binh Con Lai", "rev-b");
+  const cMe = await register(userC, "Chi Bi Khoa", "rev-c");
+
+  const { code } = await admin<{ code: string }>("POST", "/admin/pilot/codes", {
+    label: "Dot 4a Revoke",
+  });
+  for (const sess of [userA, userB, userC]) {
+    await sess("POST", "/pilot/consent", { invite_code: code, consent: true });
+    await sess("PUT", "/pilot/profile", samplePilotProfile({ area: "Hà Đông" }));
+  }
+
+  const mAB = await admin<{ match: { id: string } }>(
+    "POST",
+    "/admin/pilot/matches",
+    sampleManualMatch(aMe.user.id, bMe.user.id, { display_order: 1 }),
+  );
+  const mAC = await admin<{ match: { id: string } }>(
+    "POST",
+    "/admin/pilot/matches",
+    sampleManualMatch(aMe.user.id, cMe.user.id, { display_order: 2 }),
+  );
+  const mBC = await admin<{ match: { id: string } }>(
+    "POST",
+    "/admin/pilot/matches",
+    sampleManualMatch(bMe.user.id, cMe.user.id, { display_order: 1 }),
+  );
+  const mCB = await admin<{ match: { id: string } }>(
+    "POST",
+    "/admin/pilot/matches",
+    sampleManualMatch(cMe.user.id, bMe.user.id, { display_order: 1 }),
+  );
+
+  // Establish accepted A->B, skip A->C, accepted B->C, and pending C->B.
+  const invAB = await userA<{ invite: { id: string } }>("POST", "/pilot/invites", {
+    match_id: mAB.match.id,
+    reason: "Private-reason-before-withdraw",
+  });
+  await userB("POST", `/pilot/invites/${invAB.invite.id}/respond`, { decision: "accept" });
+  await userA("POST", "/pilot/skips", { match_id: mAC.match.id, reason: "Skip-before-withdraw" });
+
+  const invBC = await userB<{ invite: { id: string } }>("POST", "/pilot/invites", {
+    match_id: mBC.match.id,
+  });
+  await userC("POST", `/pilot/invites/${invBC.invite.id}/respond`, { decision: "accept" });
+  const invCB = await userC<{ invite: { id: string } }>("POST", "/pilot/invites", {
+    match_id: mCB.match.id,
+  });
+
+  // Confirm B currently sees both A's email and C's email.
+  let bBox = await userB<PilotInvitesBox>("GET", "/pilot/invites");
+  assert(JSON.stringify(bBox).includes(aMe.user.email));
+  assert(JSON.stringify(bBox).includes(cMe.user.email));
+
+  // 1) A withdraws consent -> invites & skips involving A are deleted immediately; B no longer sees A's email.
+  await userA("POST", "/pilot/consent", { consent: false });
+  assert.equal(
+    database.count(
+      "SELECT COUNT(*) FROM pilot_invites WHERE sender_id=? OR recipient_id=?",
+      aMe.user.id,
+      aMe.user.id,
+    ),
+    0,
+  );
+  assert.equal(
+    database.count(
+      "SELECT COUNT(*) FROM pilot_skips WHERE user_id=? OR candidate_id=?",
+      aMe.user.id,
+      aMe.user.id,
+    ),
+    0,
+  );
+  await userA("GET", "/pilot/invites", undefined, 403);
+
+  bBox = await userB<PilotInvitesBox>("GET", "/pilot/invites");
+  assert(!JSON.stringify(bBox).includes(aMe.user.email));
+  assert(JSON.stringify(bBox).includes(cMe.user.email));
+
+  const withdrawEvents = database.all<{ metadata: string }>(
+    "SELECT metadata FROM pilot_events WHERE user_id=? AND event_name='consent_withdrawn'",
+    aMe.user.id,
+  );
+  assert(!JSON.stringify(withdrawEvents).includes("Private-reason-before-withdraw"));
+  assert(!JSON.stringify(withdrawEvents).includes(aMe.user.email));
+
+  // 2) C gets banned -> B no longer sees C's email, and B cannot accept pending C->B to get C's email (409).
+  database.run("UPDATE users SET banned=1 WHERE id=?", cMe.user.id);
+  await userC("GET", "/pilot/invites", undefined, 403);
+  bBox = await userB<PilotInvitesBox>("GET", "/pilot/invites");
+  assert(!JSON.stringify(bBox).includes(cMe.user.email));
+  assert.equal(bBox.sent.length, 0);
+  assert.equal(bBox.received.length, 0);
+
+  const respondBanned = await userB<{ detail: string }>(
+    "POST",
+    `/pilot/invites/${invCB.invite.id}/respond`,
+    { decision: "accept" },
+    409,
+  );
+  assert(!JSON.stringify(respondBanned).includes(cMe.user.email));
 });

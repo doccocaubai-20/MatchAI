@@ -55,13 +55,19 @@ import {
   listAdminPilotShortageReasons,
   listConsentedPilotParticipants,
   listConsentedPilotProfiles,
+  listOwnPilotInvites,
   openPilotInvite,
   PILOT_ALLOWED_AREAS,
   PILOT_DEFAULT_AREA,
   recordPilotConsent,
+  respondToPilotInvite,
   saveOwnPilotProfile,
+  sendPilotInvite,
+  skipPilotSuggestion,
   updateAdminPilotMatch,
   upsertAdminPilotShortageReason,
+  validatePilotDecisionInput,
+  validatePilotInviteRespondInput,
   validatePilotMatchCreateInput,
   validatePilotMatchExplanationInput,
   validatePilotProfileInput,
@@ -5252,6 +5258,143 @@ export function createHttpApp(
       );
     }
     return outcome.data;
+  });
+
+  userRoute("get", "/pilot/invites", async (u) => {
+    const outcome = await listOwnPilotInvites(c, u.id);
+    if (!outcome.ok) {
+      if (outcome.code === "not_consented") {
+        throw new HttpError(
+          403,
+          "Bạn cần đồng ý hiển thị hồ sơ thử nghiệm trước khi xem lời mời.",
+        );
+      }
+      throw new HttpError(
+        400,
+        "Vui lòng hoàn tất hồ sơ thử nghiệm trước khi xem lời mời.",
+      );
+    }
+    return {
+      sent: outcome.sent,
+      received: outcome.received,
+      skips: outcome.skips,
+    };
+  });
+
+  userRoute("post", "/pilot/invites", async (u, req) => {
+    const status = await getPilotStatus(c, u.id);
+    need(
+      status.consent_status === "accepted",
+      "Bạn cần đồng ý hiển thị hồ sơ thử nghiệm trước khi gửi lời mời.",
+      403,
+    );
+    const parsed = validatePilotDecisionInput(body(req));
+    need(parsed.ok, parsed.ok ? "" : parsed.detail, 422);
+    const outcome = await sendPilotInvite(c, u.id, parsed.data);
+    if (!outcome.ok) {
+      if (outcome.code === "not_consented") {
+        throw new HttpError(
+          403,
+          "Bạn cần đồng ý hiển thị hồ sơ thử nghiệm trước khi gửi lời mời.",
+        );
+      }
+      if (outcome.code === "profile_incomplete") {
+        throw new HttpError(
+          400,
+          "Vui lòng hoàn tất hồ sơ thử nghiệm trước khi gửi lời mời.",
+        );
+      }
+      if (outcome.code === "already_skipped") {
+        throw new HttpError(409, "Bạn đã bỏ qua gợi ý này trước đó.");
+      }
+      throw new HttpError(
+        403,
+        "Bạn chỉ có thể gửi lời mời tới hồ sơ đang hiển thị trong gợi ý thử nghiệm của mình.",
+      );
+    }
+    return { invite: outcome.invite };
+  });
+
+  userRoute("post", "/pilot/skips", async (u, req) => {
+    const status = await getPilotStatus(c, u.id);
+    need(
+      status.consent_status === "accepted",
+      "Bạn cần đồng ý hiển thị hồ sơ thử nghiệm trước khi thao tác gợi ý.",
+      403,
+    );
+    const parsed = validatePilotDecisionInput(body(req));
+    need(parsed.ok, parsed.ok ? "" : parsed.detail, 422);
+    const outcome = await skipPilotSuggestion(c, u.id, parsed.data);
+    if (!outcome.ok) {
+      if (outcome.code === "not_consented") {
+        throw new HttpError(
+          403,
+          "Bạn cần đồng ý hiển thị hồ sơ thử nghiệm trước khi thao tác gợi ý.",
+        );
+      }
+      if (outcome.code === "profile_incomplete") {
+        throw new HttpError(
+          400,
+          "Vui lòng hoàn tất hồ sơ thử nghiệm trước khi thao tác gợi ý.",
+        );
+      }
+      if (outcome.code === "already_invited") {
+        throw new HttpError(409, "Bạn đã gửi lời mời cho gợi ý này rồi.");
+      }
+      throw new HttpError(
+        403,
+        "Bạn chỉ có thể bỏ qua hồ sơ đang hiển thị trong gợi ý thử nghiệm của mình.",
+      );
+    }
+    return { skip: outcome.skip };
+  });
+
+  userRoute("post", "/pilot/invites/:id/respond", async (u, req) => {
+    const status = await getPilotStatus(c, u.id);
+    need(
+      status.consent_status === "accepted",
+      "Bạn cần đồng ý hiển thị hồ sơ thử nghiệm trước khi phản hồi lời mời.",
+      403,
+    );
+    const inviteId = param(req, "id").trim();
+    need(inviteId.length > 0 && inviteId.length <= 80, "Mã lời mời không hợp lệ.", 422);
+    const parsed = validatePilotInviteRespondInput(body(req));
+    need(parsed.ok, parsed.ok ? "" : parsed.detail, 422);
+    const outcome = await respondToPilotInvite(c, u.id, inviteId, parsed.data);
+    if (!outcome.ok) {
+      if (outcome.code === "not_consented") {
+        throw new HttpError(
+          403,
+          "Bạn cần đồng ý hiển thị hồ sơ thử nghiệm trước khi phản hồi lời mời.",
+        );
+      }
+      if (outcome.code === "profile_incomplete") {
+        throw new HttpError(
+          400,
+          "Vui lòng hoàn tất hồ sơ thử nghiệm trước khi phản hồi lời mời.",
+        );
+      }
+      if (outcome.code === "not_found") {
+        throw new HttpError(404, "Không tìm thấy lời mời thử nghiệm.");
+      }
+      if (outcome.code === "forbidden") {
+        throw new HttpError(
+          403,
+          "Chỉ người nhận lời mời này mới có quyền chấp nhận hoặc từ chối.",
+        );
+      }
+      if (outcome.code === "already_finalized") {
+        throw new HttpError(
+          409,
+          "Lời mời này đã được phản hồi trước đó và không thể thay đổi trạng thái.",
+        );
+      }
+      throw new HttpError(
+        409,
+        "Lời mời không còn hiệu lực vì một trong hai người không còn đủ điều kiện thử nghiệm.",
+      );
+    }
+    return { invite: outcome.invite };
   });
 
   userRoute(

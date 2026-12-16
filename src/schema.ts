@@ -398,6 +398,40 @@ CREATE TABLE IF NOT EXISTS pilot_shortage_notes(
   created INTEGER NOT NULL,
   updated INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS pilot_invites(
+  id TEXT PRIMARY KEY,
+  match_id TEXT NOT NULL UNIQUE REFERENCES pilot_matches(id) ON DELETE CASCADE,
+  sender_id TEXT NOT NULL REFERENCES pilot_profiles(user_id) ON DELETE CASCADE,
+  recipient_id TEXT NOT NULL REFERENCES pilot_profiles(user_id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','declined')),
+  sender_reason TEXT NOT NULL DEFAULT '',
+  explanation_understanding TEXT CHECK(
+    explanation_understanding IS NULL OR
+    explanation_understanding IN ('very_clear','somewhat_clear','not_clear','not_applicable')
+  ),
+  recipient_reason TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL,
+  responded_at INTEGER,
+  updated INTEGER NOT NULL,
+  CHECK(sender_id <> recipient_id)
+);
+CREATE INDEX IF NOT EXISTS idx_pilot_invites_sender ON pilot_invites(sender_id, created);
+CREATE INDEX IF NOT EXISTS idx_pilot_invites_recipient ON pilot_invites(recipient_id, status, created);
+CREATE TABLE IF NOT EXISTS pilot_skips(
+  id TEXT PRIMARY KEY,
+  match_id TEXT NOT NULL UNIQUE REFERENCES pilot_matches(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES pilot_profiles(user_id) ON DELETE CASCADE,
+  candidate_id TEXT NOT NULL REFERENCES pilot_profiles(user_id) ON DELETE CASCADE,
+  reason TEXT NOT NULL DEFAULT '',
+  explanation_understanding TEXT CHECK(
+    explanation_understanding IS NULL OR
+    explanation_understanding IN ('very_clear','somewhat_clear','not_clear','not_applicable')
+  ),
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL,
+  CHECK(user_id <> candidate_id)
+);
+CREATE INDEX IF NOT EXISTS idx_pilot_skips_user ON pilot_skips(user_id, created);
 CREATE TABLE IF NOT EXISTS pilot_events(
   id TEXT PRIMARY KEY,
   event_name TEXT NOT NULL CHECK(length(trim(event_name)) > 0),
