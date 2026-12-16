@@ -31,9 +31,11 @@ import type {
   HouseholdCheckinDto,
 } from "./api-types.js";
 import {
+  buildAdaptiveFlow,
   checkProfileConsistency,
   scenarioGroups,
   scenarios,
+  type AdaptiveCard,
   type LifestyleAnswers,
 } from "./cohabitation.js";
 import { SCHOOL_CAMPUSES, HOMETOWNS, FORMER_HOMETOWNS, NO_SCHOOL, OTHER_SCHOOL, catalogSchool, catalogHometown, schoolCampus } from "./profile-catalog.js";
@@ -327,6 +329,7 @@ interface ViewState {
   compareIds: Set<string>;
   setupStep: number;
   setupError: string;
+  setupRecheck: boolean;
   savedProfiles: ApiResponses["/discover"] | null;
   invites: ApiResponses["/invites"] | null;
   inboxFilter: "all" | "attention" | "accepted";
@@ -431,6 +434,7 @@ const S: ViewState = {
   compareIds: new Set(),
   setupStep: 0,
   setupError: "",
+  setupRecheck: false,
   savedProfiles: null,
   invites: null,
   inboxFilter: "all",
@@ -570,11 +574,12 @@ function notify(txt: string, bad = false) {
   }, 5500);
 }
 function setPage(page: Page, syncUrl = true) {
-  if (S.me && (page === "profile" || page === "setup"))
-    page = S.me.profile.profile_complete ? "profile" : "setup";
+  if (S.me && page === "profile" && !S.me.profile.profile_complete) page = "setup";
+  if (S.me && page === "setup" && S.me.profile.profile_complete && !S.setupRecheck) page = "profile";
   if (S.page === "setup" && page !== "setup") {
     const form = $<HTMLFormElement>("#setup-form");
     if (form) copySetupFields(formValues(form));
+    S.setupRecheck = false;
   }
   if (S.page !== page) S.compareIds.clear();
   landingState.mobileMenuOpen = false;
@@ -2082,28 +2087,71 @@ function habitQuestions(p: Profile, required = false) {
 }
 
 const priorities = ["Rất ít quan trọng", "Ít quan trọng", "Bình thường", "Quan trọng", "Rất quan trọng"];
+const shortPriorities = ["Rất ít", "Ít", "Vừa", "Quan trọng", "Rất quan trọng"];
 function answerOptions(options: readonly string[], selected: number) {
   return options.map((answer, i) => `<option value="${i + 1}" ${selected === i + 1 ? "selected" : ""}>${answer}</option>`).join("");
 }
 
+function visualToleranceControl(p: Profile, k: Habit, options: readonly string[]) {
+  const [start, end] = p.tolerances[k];
+  const myVal = p.habits[k] || 0;
+  const validRange = start >= 1 && end >= start && end <= options.length;
+  const nearLow = myVal ? Math.max(1, myVal - 1) : 2;
+  const nearHigh = myVal ? Math.min(options.length, myVal + 1) : 4;
+  const isOnlySelf = validRange && myVal > 0 && start === myVal && end === myVal;
+  const isNear = validRange && myVal > 0 && start === nearLow && end === nearHigh && !(start === 1 && end === options.length);
+  const isAll = validRange && start === 1 && end === options.length;
+  const summaryText = !validRange
+    ? "Chưa chọn khoảng chấp nhận"
+    : start === 1 && end === options.length
+      ? "Chấp nhận mọi mức"
+      : start === end
+        ? `Chỉ mức “${options[start - 1]}”`
+        : `${end - start + 1} mức: từ “${options[start - 1]}” đến “${options[end - 1]}”`;
+
+  return `<div class="vrange-wrap" data-vrange-key="${k}">
+    <div class="vrange-head">
+      <span class="vrange-summary">${esc(summaryText)}</span>
+      <div class="vrange-presets">
+        ${myVal ? `<button type="button" class="vrange-preset ${isOnlySelf ? "is-active" : ""}" data-action="vrange-preset" data-id="${k}" data-status="same">Chỉ giống mình</button>` : ""}
+        ${myVal ? `<button type="button" class="vrange-preset ${isNear ? "is-active" : ""}" data-action="vrange-preset" data-id="${k}" data-status="near">Linh hoạt ±1</button>` : ""}
+        <button type="button" class="vrange-preset ${isAll ? "is-active" : ""}" data-action="vrange-preset" data-id="${k}" data-status="all">Mọi mức</button>
+      </div>
+    </div>
+    <div class="vrange-pills" role="group" aria-label="Khoảng mức chấp nhận ở người ở cùng">
+      ${options
+        .map((label, idx) => {
+          const val = idx + 1;
+          const inRange = validRange && val >= start && val <= end;
+          const isMy = myVal === val;
+          return `<button type="button" class="vrange-step ${inRange ? "is-in" : ""} ${isMy ? "is-self" : ""}" data-action="vrange-pick" data-id="${k}" data-status="${val}" aria-pressed="${inRange}">
+            <span class="vrange-step-check" aria-hidden="true">${inRange ? svg(svgPaths.check, 12) : val}</span>
+            <span class="vrange-step-text">${esc(label)}</span>
+            ${isMy ? '<span class="vrange-self-dot">Bạn</span>' : ""}
+          </button>`;
+        })
+        .join("")}
+    </div>
+    <div class="vrange-weight-row">
+      <span class="vrange-weight-label">Mức độ quan trọng</span>
+      <div class="vrange-weight-pills" role="radiogroup" aria-label="Mức độ quan trọng">
+        ${shortPriorities
+          .map((plabel, idx) => {
+            const w = idx + 1;
+            const active = p.weights[k] === w;
+            return `<button type="button" class="vrange-w-pill ${active ? "is-active" : ""}" data-action="vrange-weight" data-id="${k}" data-status="${w}" aria-pressed="${active}" title="${esc(priorities[idx])}">${esc(plabel)}</button>`;
+          })
+          .join("")}
+      </div>
+    </div>
+  </div>`;
+}
+
 function preferenceQuestions(p: Profile) {
-  return `<p class="muted">Với từng chủ đề, bạn có thể sống cùng người có thói quen trong khoảng nào?
-    Chọn cùng một câu ở cả hai đầu nếu bạn chỉ chấp nhận câu đó.</p>
-    ${traits.map(({ k, name, options }) => {
-      const [start, end] = p.tolerances[k];
-      return `<fieldset class="match-question"><legend>${name} của người ở cùng</legend>
-        <div class="match-limits">
-          <label class="field"><span>Chấp nhận từ</span><select data-range="${k}" data-side="0" required>
-            <option value="">Chọn câu đầu</option>${answerOptions(options, start)}</select></label>
-          <label class="field"><span>Đến</span><select data-range="${k}" data-side="1" required>
-            <option value="">Chọn câu cuối</option>${answerOptions(options, end)}</select></label>
-        </div><div class="match-priority">
-          <label class="field"><span>Mức độ quan trọng</span><select data-match-weight="${k}">
-            ${answerOptions(priorities, p.weights[k])}</select></label>
-          ${button("accept-all-habits", "Chấp nhận mọi mức", "btn btn-outline btn-sm", `data-id="${k}"`)}
-        </div></fieldset>`;
-    }).join("")}
-    <p class="side-note">Điểm ghép đôi dựa trên cách thói quen của mỗi người khớp với câu trả lời của người kia. Tiêu chí bạn coi trọng hơn sẽ ảnh hưởng nhiều hơn đến điểm.</p>`;
+  return `<p class="muted">Chạm trực tiếp vào các mức bạn thấy thoải mái ở người ở cùng — có thể chọn nhanh theo 3 gợi ý bên dưới.</p>
+    ${traits.map(({ k, name, options }) => `<fieldset class="match-question"><legend>${name} của người ở cùng</legend>
+      ${visualToleranceControl(p, k, options)}</fieldset>`).join("")}
+    <p class="side-note">Điểm ghép đôi dựa trên cách thói quen của mỗi người khớp với ranh giới của người kia. Tiêu chí bạn coi trọng hơn sẽ ảnh hưởng nhiều hơn đến điểm.</p>`;
 }
 
 function lifestyleDraftSummaryHtml() {
@@ -2151,7 +2199,7 @@ function lifestyleQuestions() {
               const picked = S.lifestyleDraft[s.id] ?? 0;
               return `<article class="scenario-card ${picked ? "is-answered" : ""}">
                 <div class="scenario-card-top">
-                  <span class="scenario-card-topic">${esc(s.topic)}</span>
+                  <span class="scenario-card-topic">${s.code ? `<span class="scenario-code-badge">${esc(s.code)}</span>` : ""}${esc(s.topic)}</span>
                   ${picked ? `<button type="button" class="scenario-card-clear" data-action="clear-scenario" data-id="${s.id}">Để bàn sau</button>` : `<span class="fsmall muted">Tùy chọn</span>`}
                 </div>
                 <p class="scenario-card-prompt">${esc(s.prompt)}</p>
@@ -2173,11 +2221,11 @@ function lifestyleQuestions() {
     })
     .join("");
 
-  return `<p class="muted">16 tình huống đời thực hay gây lệch pha nhất khi ở trọ Hà Nội — từ điều hòa mùa nóng, đèn ngủ, người yêu ghé phòng đến cách nhắc tiền. Chọn điều bạn thấy hợp lý nhất; câu nào chưa rõ cứ bỏ qua để bàn sau.</p>
+  return `<p class="muted">Đầy đủ 12 nhóm chủ đề (A–L) về giờ ngủ, tiếng ồn, bếp &amp; mùi thức ăn, nhà vệ sinh, điều hòa, khách, dị ứng thú cưng, đồ dùng, không gian, tiền nong và riêng tư. Bạn có thể sửa nhanh từng mục tại đây hoặc bấm “Bắt đầu trả lời từng câu” ở trên.</p>
     <div class="lifestyle-impact-banner">
       <div class="lifestyle-impact-grid">
-        <div class="lifestyle-impact-card"><strong>Đọc đúng nếp sống thật</strong>Giúp phân biệt hai người cùng ngủ đúng giờ nhưng khác hẳn cách sinh hoạt.</div>
-        <div class="lifestyle-impact-card"><strong>Lọc sớm điểm dễ cấn</strong>Chỉ ra những chủ đề hai bên khác lựa chọn trước khi xuống tiền cọc.</div>
+        <div class="lifestyle-impact-card"><strong>Đọc đúng nếp sống thật</strong>Đánh sâu vào thói quen hàng ngày thay vì chỉ tick chung chung.</div>
+        <div class="lifestyle-impact-card"><strong>Lọc sớm điểm dễ cấn</strong>Chỉ ra những chủ đề hai bên lệch nhau trước khi xuống tiền cọc.</div>
         <div class="lifestyle-impact-card"><strong>Giữ riêng từng đáp án</strong>Người khác chỉ thấy số câu hợp và chủ đề cần bàn, không thấy từng lựa chọn riêng.</div>
       </div>
       <div id="lifestyle-live-preview" class="lifestyle-live-preview">${lifestyleDraftSummaryHtml()}</div>
@@ -2185,8 +2233,6 @@ function lifestyleQuestions() {
     <div class="scenario-groups-stack">${groupsHtml}</div>`;
 }
 
-const setupTitles = ["Nơi bạn muốn ở", "Cách bạn sinh hoạt", "Người ở cùng", "Tình huống ở chung", "Giới thiệu và lưu"];
-const setupReviewStep = setupTitles.length - 1;
 const supportedAreas = ["Hà Đông", "Thanh Xuân", "Cầu Giấy"];
 
 function catalogOption(value: string, label: string, selected: string) {
@@ -2216,51 +2262,198 @@ function schoolField(value: string) {
     </select><small class="muted">Chọn đúng cơ sở bạn thường đến để tính điểm theo vị trí trường.</small></label>`;
 }
 
+function currentAdaptiveFlow(): AdaptiveCard[] {
+  const p = S.profileDraft || S.me?.profile;
+  return buildAdaptiveFlow(p || {}, S.lifestyleDraft);
+}
+
 function setupPage() {
-  const p = S.profileDraft;
-  const step = S.setupStep;
+  const p = S.profileDraft || S.me.profile;
+  const flow = currentAdaptiveFlow();
+  const maxIdx = Math.max(0, flow.length - 1);
+  const idx = Math.max(0, Math.min(S.setupStep, maxIdx));
+  if (idx !== S.setupStep) S.setupStep = idx;
+  const card = flow[idx];
+  const progressPct = Math.round(((idx + 1) / flow.length) * 100);
+
   const field = (label: string, name: string, attrs: string, value: string | number) =>
     `<label class="field"><span>${label}</span><input name="${name}" ${attrs} value="${esc(value)}"></label>`;
   const choice = (name: string, value: string, options: string[]) =>
     `<select name="${name}">${options.map((option) => `<option ${option === value ? "selected" : ""}>${esc(option)}</option>`).join("")}</select>`;
-  const basics = `<div class="setup-fields">
-    ${field("Tên hiển thị", "name", 'required minlength="2" maxlength="60" autocomplete="nickname"', p.name)}
-    ${field("Tuổi", "age", 'required type="number" min="18" max="80"', p.age || "")}
-    <label class="field"><span>Khu vực tìm phòng${aiBadgeAndStyle("area").chip}</span>${choice("area", p.area, supportedAreas)}</label>
-    ${schoolField(p.school)}
-    ${hometownField(p.hometown)}
-    ${field("Ngân sách từ (nghìn đồng/tháng)", "budget_min", 'required type="number" min="300" max="30000"', p.budget_min)}
-    ${field("Ngân sách đến (nghìn đồng/tháng)", "budget_max", 'required type="number" min="300" max="30000"', p.budget_max)}
-    ${field("Số ngày nữa bạn có thể chuyển vào", "move_days", 'required type="number" min="0" max="365"', p.move_days)}
-    </div><p class="fsmall muted">Ví dụ 2.500.000đ/tháng thì nhập 2500. Nếu có thể chuyển ngay, nhập 0 ngày.</p>`;
-  const review = `<div class="setup-summary"><strong>${esc(p.area)}</strong><span>${money(p.budget_min * 1000)}–${money(p.budget_max * 1000)}/tháng</span><span>${p.move_days === 0 ? "Có thể chuyển ngay" : `Chuyển sau khoảng ${p.move_days} ngày`}</span></div>
-    <details class="setup-question-summary"><summary>Xem lại câu trả lời dùng để ghép đôi</summary><ul>
-    ${traits.map(({ k, name, options }) => {
-      const [start, end] = p.tolerances[k];
-      const range = start === end ? options[start - 1] : `từ “${options[start - 1]}” đến “${options[end - 1]}”`;
-      return `<li><strong>${name}</strong><br>Bạn: ${options[p.habits[k] - 1]}<br>Người ở cùng: ${range}</li>`;
-    }).join("")}</ul></details>
-    <div class="setup-fields">
-    <label class="field"><span>Giới tính (tùy chọn)</span>${choice("gender", p.gender, ["Không công khai", "Nam", "Nữ", "Khác"])}</label>
-    <label class="field"><span>Ưu tiên bạn cùng phòng</span>${choice("preferred_gender", p.preferred_gender, ["Không quan trọng", "Nam", "Nữ", "Khác"])}</label></div>
-    <label class="field"><span>Giới thiệu ngắn (tùy chọn)</span><textarea name="bio" rows="3" maxlength="600" placeholder="Điều gì giúp bạn cảm thấy thoải mái khi ở chung?">${esc(p.bio)}</textarea></label>
-    ${button("open-ai", "Gợi ý đoạn giới thiệu", "btn btn-outline btn-sm", 'data-status="bio"')}
-    <div id="setup-consistency-slot">${consistencyHintsHtml(p)}</div>
-    <fieldset class="setup-checks"><legend>Điều kiện ở chung</legend>
-    ${([["smoking", "Tôi có hút thuốc"], ["no_smoking", "Tôi muốn ở cùng người không hút thuốc"], ["pets", "Tôi đang nuôi thú cưng"], ["no_pets", "Tôi muốn ở cùng người không nuôi thú cưng"]] as const)
-      .map(([key, label]) => `<label><input type="checkbox" name="${key}" ${p[key] ? "checked" : ""}> ${label}</label>`).join("")}</fieldset>
-    <label class="setup-visibility"><input type="checkbox" name="active" ${p.active ? "checked" : ""}>
-    <span><strong>Hiển thị hồ sơ để người khác tìm thấy tôi</strong><small>Bạn vẫn có thể xem gợi ý nếu bỏ chọn. Có thể đổi trong Hồ sơ của tôi.</small></span></label>`;
-  return `<div class="setup-shell">${hdr("BẮT ĐẦU", "Thiết lập hồ sơ ở ghép", "Bạn có thể chỉnh lại thông tin bất cứ lúc nào.")}${aiExtractPanel()}
-    <ol class="setup-progress">${setupTitles.map((title, i) =>
-      `<li ${i === step ? 'aria-current="step"' : ""}><span>${i < step ? "✓" : i + 1}</span>${title}</li>`).join("")}</ol>
-    <section class="panel setup-panel"><div class="eyebrow">BƯỚC ${step + 1}/${setupTitles.length}</div>
-    <h2 id="setup-title" tabindex="-1">${setupTitles[step]}</h2>
-    <form id="setup-form">${[basics, habitQuestions(p, true), preferenceQuestions(p), lifestyleQuestions(), review][step]}
-    ${S.setupError ? `<p class="alert danger" role="alert">${esc(S.setupError)}</p>` : ""}
-    <div class="setup-controls">${step ? button("setup-back", "← Quay lại", "btn btn-outline") : ""}
-    <button type="submit" class="btn btn-primary" ${S.busy ? "disabled" : ""}>${step === setupReviewStep ? (S.busy ? "Đang lưu…" : "Lưu và xem gợi ý →") : "Tiếp tục →"}</button></div>
-    </form></section></div>`;
+
+  // Group indicator pills (0, A, E, H, B, J, F, C, D, G, I, K, L, ✓)
+  const seenCodes: Array<{ code: string; firstIdx: number; label: string }> = [];
+  flow.forEach((c, i) => {
+    if (!seenCodes.some((x) => x.code === c.groupCode)) {
+      seenCodes.push({ code: c.groupCode, firstIdx: i, label: c.sectionTitle });
+    }
+  });
+  const groupDotsHtml = `<div class="adaptive-group-dots" aria-label="Tiến độ các nhóm câu hỏi">
+    ${seenCodes
+      .map((g) => {
+        const isCurrent = g.code === card.groupCode;
+        const isDone = g.firstIdx < idx && !isCurrent;
+        return `<button type="button" class="adaptive-gdot ${isCurrent ? "is-current" : isDone ? "is-done" : ""}" data-action="adaptive-jump" data-status="${g.firstIdx}" title="${esc(g.label)}">${esc(g.code === "0" ? "TT" : g.code)}</button>`;
+      })
+      .join("")}
+  </div>`;
+
+  let bodyHtml = "";
+  let headingText = card.sectionTitle;
+  let subText = "";
+  let showContinue = true;
+  let continueLabel = "Tiếp tục";
+  let showSkip = false;
+
+  if (card.kind === "basics") {
+    headingText = "Thông tin cơ bản & Ngân sách tìm phòng";
+    subText = "Điền nhanh thông tin nền để bắt đầu bộ câu hỏi tương tác 12 chủ đề A–L.";
+    bodyHtml = `<details class="adaptive-paste-details">
+        <summary>Có sẵn tin tìm bạn ở ghép trên Facebook/Zalo? Dán để tự điền nhanh</summary>
+        <div style="margin-top:12px">${aiExtractPanel()}</div>
+      </details>
+      <div class="setup-fields">
+        ${field("Tên hiển thị", "name", 'required minlength="2" maxlength="60" autocomplete="nickname"', p.name)}
+        ${field("Tuổi", "age", 'required type="number" min="18" max="80"', p.age || "")}
+        <label class="field"><span>Khu vực tìm phòng${aiBadgeAndStyle("area").chip}</span>${choice("area", p.area, supportedAreas)}</label>
+        ${schoolField(p.school)}
+        ${hometownField(p.hometown)}
+        ${field("Ngân sách từ (nghìn đồng/tháng)", "budget_min", 'required type="number" min="300" max="30000"', p.budget_min)}
+        ${field("Ngân sách đến (nghìn đồng/tháng)", "budget_max", 'required type="number" min="300" max="30000"', p.budget_max)}
+        ${field("Số ngày nữa bạn có thể chuyển vào", "move_days", 'required type="number" min="0" max="365"', p.move_days)}
+      </div>
+      <p class="fsmall muted" style="margin:4px 0 0">Ví dụ 2.500.000đ/tháng nhập 2500. Nếu có thể chuyển ngay, nhập 0 ngày.</p>`;
+  } else if (card.kind === "habit_tolerance" && card.habitKey) {
+    const tr = traits.find((t) => t.k === card.habitKey)!;
+    const myVal = p.habits[tr.k] || 0;
+    headingText = tr.question;
+    subText = "Chọn đúng thói quen thực tế của bạn trước, sau đó chạm chọn khoảng bạn thấy ổn ở người ở cùng.";
+    const letters = ["A", "B", "C", "D", "E"];
+    bodyHtml = `<div class="adaptive-block">
+        <span class="adaptive-block-label">1. Thói quen thực tế của bạn</span>
+        <div class="adaptive-choice-list" role="radiogroup" aria-label="${esc(tr.name)}">
+          ${tr.options
+            .map((opt, i) => {
+              const val = i + 1;
+              const picked = myVal === val;
+              return `<button type="button" class="adaptive-choice ${picked ? "is-picked" : ""}" data-action="adaptive-pick-habit" data-id="${tr.k}" data-status="${val}" aria-pressed="${picked}">
+                <span class="adaptive-keycap">${letters[i] || val}</span>
+                <span class="adaptive-choice-label">${esc(opt)}</span>
+                <span class="adaptive-choice-tick" aria-hidden="true">${picked ? svg(svgPaths.check, 15) : ""}</span>
+              </button>`;
+            })
+            .join("")}
+        </div>
+      </div>
+      <div class="adaptive-block adaptive-tol-block ${myVal ? "is-ready" : ""}">
+        <span class="adaptive-block-label">2. Ranh giới bạn chấp nhận ở người ở cùng</span>
+        ${visualToleranceControl(p, tr.k, tr.options)}
+      </div>`;
+  } else if (card.kind === "scenario" && card.scenarioId) {
+    const sc = scenarios.find((s) => s.id === card.scenarioId)!;
+    const picked = S.lifestyleDraft[sc.id] ?? 0;
+    const letters = ["A", "B", "C", "D", "E", "F"];
+    headingText = sc.prompt;
+    subText = "Chạm 1 đáp án sát với thực tế của bạn nhất — hệ thống sẽ tự chuyển câu kế tiếp phù hợp.";
+    showSkip = true;
+    continueLabel = picked ? "Câu tiếp theo" : "Bỏ qua câu này";
+    bodyHtml = `<div class="adaptive-choice-list" role="radiogroup" aria-label="${esc(sc.topic)}">
+      ${sc.options
+        .map((opt, i) => {
+          const val = i + 1;
+          const isPicked = picked === val;
+          return `<button type="button" class="adaptive-choice ${isPicked ? "is-picked" : ""}" data-action="adaptive-pick-scenario" data-id="${sc.id}" data-status="${val}" aria-pressed="${isPicked}">
+            <span class="adaptive-keycap">${letters[i] || val}</span>
+            <span class="adaptive-choice-label">${esc(opt)}</span>
+            <span class="adaptive-choice-tick" aria-hidden="true">${isPicked ? svg(svgPaths.check, 15) : ""}</span>
+          </button>`;
+        })
+        .join("")}
+    </div>`;
+  } else {
+    headingText = "Chân dung sống chung của bạn";
+    subText = "Rà nhanh lại những nguyên tắc quan trọng trước khi lưu và mở danh sách người hợp nhịp.";
+    continueLabel = S.busy ? "Đang lưu…" : S.setupRecheck ? "Lưu cập nhật hồ sơ" : "Lưu hồ sơ & Xem gợi ý";
+    const summaryCards = flow
+      .map((c, i) => ({ c, i }))
+      .filter(({ c }) => c.kind === "habit_tolerance" || c.kind === "scenario")
+      .map(({ c, i }) => {
+        if (c.kind === "habit_tolerance" && c.habitKey) {
+          const tr = traits.find((t) => t.k === c.habitKey)!;
+          const [s, e] = p.tolerances[tr.k];
+          const myText = tr.options[(p.habits[tr.k] || 1) - 1] || "Chưa chọn";
+          const tolText = s === 1 && e === 5 ? "Mọi mức" : s === e ? tr.options[s - 1] : `${e - s + 1} mức (${s}–${e})`;
+          return `<div class="adaptive-rev-item">
+            <div class="adaptive-rev-top"><span><b>${esc(c.groupCode)}</b> · ${esc(tr.name)}</span><button type="button" class="adaptive-rev-edit" data-action="adaptive-jump" data-status="${i}">Sửa</button></div>
+            <div class="adaptive-rev-val">${esc(myText)}</div>
+            <div class="adaptive-rev-sub">Chấp nhận: ${esc(tolText)}</div>
+          </div>`;
+        }
+        const sc = scenarios.find((s) => s.id === c.scenarioId);
+        if (!sc) return "";
+        const val = S.lifestyleDraft[sc.id];
+        if (!val) return "";
+        return `<div class="adaptive-rev-item">
+          <div class="adaptive-rev-top"><span><b>${esc(c.groupCode)}</b> · ${esc(sc.topic)}</span><button type="button" class="adaptive-rev-edit" data-action="adaptive-jump" data-status="${i}">Sửa</button></div>
+          <div class="adaptive-rev-val">${esc(sc.options[val - 1])}</div>
+        </div>`;
+      })
+      .filter(Boolean)
+      .join("");
+
+    bodyHtml = `<div class="setup-summary">
+        <strong>${esc(p.area)}</strong>
+        <span>${money(p.budget_min * 1000)}–${money(p.budget_max * 1000)}/tháng</span>
+        <span>${p.move_days === 0 ? "Có thể chuyển ngay" : `Chuyển sau khoảng ${p.move_days} ngày`}</span>
+        <button type="button" class="adaptive-rev-edit" data-action="adaptive-jump" data-status="0">Sửa</button>
+      </div>
+      <div id="setup-consistency-slot">${consistencyHintsHtml(p)}</div>
+      <div class="adaptive-rev-grid">${summaryCards}</div>
+      <div class="setup-fields" style="margin-top:16px">
+        <label class="field"><span>Giới tính (tùy chọn)</span>${choice("gender", p.gender, ["Không công khai", "Nam", "Nữ", "Khác"])}</label>
+        <label class="field"><span>Ưu tiên bạn cùng phòng</span>${choice("preferred_gender", p.preferred_gender, ["Không quan trọng", "Nam", "Nữ", "Khác"])}</label>
+      </div>
+      <label class="field"><span>Giới thiệu ngắn (tùy chọn)</span><textarea name="bio" rows="3" maxlength="600" placeholder="Điều gì giúp bạn cảm thấy thoải mái khi ở chung?">${esc(p.bio)}</textarea></label>
+      <div style="margin-bottom:14px">${button("open-ai", "Gợi ý đoạn giới thiệu", "btn btn-outline btn-sm", 'data-status="bio"')}</div>
+      <fieldset class="setup-checks"><legend>Điều kiện bắt buộc khi lọc</legend>
+      ${([["smoking", "Tôi có hút thuốc"], ["no_smoking", "Tôi muốn ở cùng người không hút thuốc"], ["pets", "Tôi đang nuôi thú cưng"], ["no_pets", "Tôi muốn ở cùng người không nuôi thú cưng"]] as const)
+        .map(([key, label]) => `<label><input type="checkbox" name="${key}" ${p[key] ? "checked" : ""}> ${label}</label>`).join("")}</fieldset>
+      <label class="setup-visibility"><input type="checkbox" name="active" ${p.active ? "checked" : ""}>
+      <span><strong>Hiển thị hồ sơ để người khác tìm thấy tôi</strong><small>Bạn vẫn có thể xem gợi ý nếu bỏ chọn, và có thể đổi lại bất cứ lúc nào.</small></span></label>`;
+  }
+
+  return `<div class="adaptive-shell">
+    <div class="adaptive-header">
+      <div class="adaptive-header-row">
+        <span class="adaptive-section-pill">${esc(card.sectionTitle)}</span>
+        <div class="adaptive-header-right">
+          <span class="adaptive-step-count tabular">Câu ${idx + 1}/${flow.length}</span>
+          ${S.setupRecheck ? button("exit-adaptive-flow", "Về trang Hồ sơ", "btn btn-ghost btn-sm") : ""}
+        </div>
+      </div>
+      <div class="adaptive-progress-track"><span style="width:${progressPct}%"></span></div>
+      ${groupDotsHtml}
+    </div>
+    <section class="adaptive-card" data-card-id="${esc(card.id)}">
+      ${card.contextNote ? `<div class="adaptive-context">${svg(svgPaths.info, 15)}<span>${esc(card.contextNote)}</span></div>` : ""}
+      <h1 id="setup-title" class="adaptive-question" tabindex="-1">${esc(headingText)}</h1>
+      ${subText ? `<p class="adaptive-sub">${esc(subText)}</p>` : ""}
+      <form id="setup-form">
+        ${bodyHtml}
+        ${S.setupError ? `<p class="alert danger" role="alert" style="margin-top:14px">${esc(S.setupError)}</p>` : ""}
+        <div class="adaptive-footer">
+          <div class="adaptive-footer-left">
+            ${idx > 0 ? button("setup-back", "Quay lại", "btn btn-outline") : ""}
+            ${card.kind !== "review" && idx > 0 ? button("adaptive-jump", "Tới tổng kết", "btn btn-ghost btn-sm", `data-status="${maxIdx}"`) : ""}
+          </div>
+          <div class="adaptive-footer-right">
+            ${showSkip && S.lifestyleDraft[card.scenarioId!] ? button("adaptive-skip", "Bỏ chọn", "btn btn-ghost btn-sm") : ""}
+            ${showContinue ? `<button type="submit" class="btn btn-primary" ${S.busy ? "disabled" : ""}>${esc(continueLabel)}</button>` : ""}
+          </div>
+        </div>
+      </form>
+    </section>
+  </div>`;
 }
 const verificationDocuments: Record<VerificationDocumentType, { label: string; redaction: string }> = {
   student_card: {
@@ -2398,7 +2591,6 @@ function profileCompleteness(p: Profile) {
 
 function unifiedHabitCards(p: Profile) {
   return `<div class="habit-topics-grid">${traits.map(({ k, name, question, options }) => {
-    const [start, end] = p.tolerances[k];
     return `<section class="habit-topic-card">
       <div class="habit-topic-head">
         <div><h3>${name}</h3><p class="habit-topic-sub">${question}</p></div>
@@ -2409,19 +2601,9 @@ function unifiedHabitCards(p: Profile) {
           <input type="radio" name="habit-${k}" data-match-habit="${k}" value="${i + 1}" ${p.habits[k] === i + 1 ? "checked" : ""}>
           <span>${answer}</span></label>`).join("")}</div>
       </div>
-      <div class="habit-topic-block" style="padding-top:10px;border-top:1px solid var(--border-subtle)">
-        <span class="habit-block-label">Khoảng bạn chấp nhận ở người ở cùng</span>
-        <div class="match-limits">
-          <label class="field"><span>Chấp nhận từ</span><select data-range="${k}" data-side="0" required>
-            <option value="">Chọn câu đầu</option>${answerOptions(options, start)}</select></label>
-          <label class="field"><span>Đến</span><select data-range="${k}" data-side="1" required>
-            <option value="">Chọn câu cuối</option>${answerOptions(options, end)}</select></label>
-        </div>
-        <div class="match-priority">
-          <label class="field"><span>Mức độ quan trọng</span><select data-match-weight="${k}">
-            ${answerOptions(priorities, p.weights[k])}</select></label>
-          ${button("accept-all-habits", "Chấp nhận mọi mức", "btn btn-outline btn-sm", `data-id="${k}"`)}
-        </div>
+      <div class="habit-topic-block" style="padding-top:12px;border-top:1px solid var(--border-subtle)">
+        <span class="habit-block-label">Ranh giới bạn chấp nhận ở người ở cùng</span>
+        ${visualToleranceControl(p, k, options)}
       </div>
     </section>`;
   }).join("")}</div>
@@ -2506,6 +2688,14 @@ function profilePage() {
       </div>`
     : "";
 
+  const adaptiveLauncher = `<div class="profile-adaptive-banner">
+      <div>
+        <strong>Khảo sát tương tác từng câu (đầy đủ 12 nhóm A–L)</strong>
+        <p class="fsmall muted" style="margin:3px 0 0">Trả lời từng thẻ một có rẽ nhánh thông minh theo thói quen ngủ, tiếng ồn, nấu ăn, WC, điều hòa, dị ứng và tài chính.</p>
+      </div>
+      ${button("start-adaptive-flow", "Bắt đầu trả lời từng câu", "btn btn-primary btn-sm")}
+    </div>`;
+
   return `<div class="profile-header-bar">
       ${hdr("HỒ SƠ CÁ NHÂN", "Rõ thói quen, rõ ranh giới", "Hồ sơ chi tiết giúp gợi ý ghép đôi chính xác và trò chuyện đúng trọng tâm.", verifiedBadge)}
       <div class="profile-progress-card">
@@ -2520,11 +2710,12 @@ function profilePage() {
       </div>
     </div>
     ${hiddenBanner}
+    ${adaptiveLauncher}
     <div class="profile-tabs-shell">
       <div class="profile-tabs" role="tablist" aria-label="Các mục hồ sơ">
         <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "basics"}" data-action="switch-profile-tab" data-tab="basics">Thông tin cơ bản</button>
-        <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "habits"}" data-action="switch-profile-tab" data-tab="habits">Thói quen &amp; Bạn cùng phòng</button>
-        <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "lifestyle"}" data-action="switch-profile-tab" data-tab="lifestyle">Tình huống ở chung <span class="tab-pill-count">${lifestyleAnswered}/${scenarios.length}</span></button>
+        <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "habits"}" data-action="switch-profile-tab" data-tab="habits">Thói quen &amp; Ranh giới</button>
+        <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "lifestyle"}" data-action="switch-profile-tab" data-tab="lifestyle">12 chủ đề chi tiết <span class="tab-pill-count">${lifestyleAnswered}/${scenarios.length}</span></button>
         <button type="button" class="profile-tab-btn" role="tab" aria-selected="${tab === "verification"}" data-action="switch-profile-tab" data-tab="verification">Xác minh giấy tờ</button>
       </div>
     </div>
@@ -5657,14 +5848,131 @@ async function perform(action: string, el: HTMLElement) {
       return;
     }
     if (action === "go-profile") return navigate(S.me.profile.profile_complete ? "profile" : "setup");
+    if (action === "start-adaptive-flow") {
+      if (!S.me) return;
+      copyProfileDraftFromForm();
+      if (!S.profileDraft) S.profileDraft = structuredClone(S.me.profile);
+      S.setupRecheck = true;
+      S.setupStep = S.me.profile.profile_complete ? 1 : 0;
+      S.setupError = "";
+      S.page = "setup";
+      render();
+      $("#setup-title")?.focus();
+      window.scrollTo({ top: 0, behavior: "instant" });
+      return;
+    }
+    if (action === "exit-adaptive-flow") {
+      const setup = $<HTMLFormElement>("#setup-form");
+      if (setup) copySetupFields(formValues(setup));
+      S.setupRecheck = false;
+      return navigate("profile");
+    }
+    if (action === "vrange-pick") {
+      const key = traits.find(({ k }) => k === id)?.k;
+      const val = Number(kind);
+      if (!key || !S.profileDraft || !Number.isInteger(val) || val < 1 || val > 5) return;
+      const [s, e] = S.profileDraft.tolerances[key];
+      let next: [number, number];
+      if (!s || !e || s > e) next = [val, val];
+      else if (val < s) next = [val, e];
+      else if (val > e) next = [s, val];
+      else if (val === s && val === e) next = [val, val];
+      else if (val === s) next = [s + 1, e];
+      else if (val === e) next = [s, e - 1];
+      else next = [val, val];
+      S.profileDraft.tolerances[key] = next;
+      if (S.page === "setup" || S.page === "profile") {
+        render();
+        syncProfileProgressUi();
+      }
+      return;
+    }
+    if (action === "vrange-preset") {
+      const key = traits.find(({ k }) => k === id)?.k;
+      if (!key || !S.profileDraft) return;
+      const myVal = S.profileDraft.habits[key] || 3;
+      if (kind === "same") S.profileDraft.tolerances[key] = [myVal, myVal];
+      else if (kind === "near") S.profileDraft.tolerances[key] = [Math.max(1, myVal - 1), Math.min(5, myVal + 1)];
+      else S.profileDraft.tolerances[key] = [1, 5];
+      render();
+      syncProfileProgressUi();
+      return;
+    }
+    if (action === "vrange-weight") {
+      const key = traits.find(({ k }) => k === id)?.k;
+      const w = Number(kind);
+      if (!key || !S.profileDraft || !Number.isInteger(w) || w < 1 || w > 5) return;
+      S.profileDraft.weights[key] = w;
+      render();
+      syncProfileProgressUi();
+      return;
+    }
+    if (action === "adaptive-pick-habit") {
+      const key = traits.find(({ k }) => k === id)?.k;
+      const val = Number(kind);
+      if (!key || !S.profileDraft || !Number.isInteger(val) || val < 1 || val > 5) return;
+      S.profileDraft.habits[key] = val;
+      const [s, e] = S.profileDraft.tolerances[key];
+      if (!s || !e || s > e) {
+        S.profileDraft.tolerances[key] = [Math.max(1, val - 1), Math.min(5, val + 1)];
+      }
+      if (key === "pets" && val === 5) {
+        S.profileDraft.pets = true;
+        S.profileDraft.no_pets = false;
+      }
+      S.setupError = "";
+      render();
+      return;
+    }
+    if (action === "adaptive-pick-scenario") {
+      const sc = scenarios.find((s) => s.id === id);
+      const val = Number(kind);
+      if (!sc || !S.profileDraft || !Number.isInteger(val) || val < 1 || val > sc.options.length) return;
+      const flowBefore = currentAdaptiveFlow();
+      const curCardId = flowBefore[S.setupStep]?.id;
+      S.lifestyleDraft[sc.id] = val;
+      if (sc.id === "allergy_health" && val === 2) {
+        S.profileDraft.no_pets = true;
+        S.profileDraft.pets = false;
+        S.profileDraft.tolerances.pets = [1, 1];
+        S.lifestyleDraft.pet_attitude = 5;
+        notify("Đã tự bật ranh giới không ở cùng thú cưng theo thông tin dị ứng lông.");
+      } else if (sc.id === "allergy_health" && val === 4 && !S.profileDraft.smoking) {
+        S.profileDraft.no_smoking = true;
+        notify("Đã tự gợi ý ưu tiên ở cùng người không hút thuốc theo độ nhạy mùi.");
+      }
+      S.setupError = "";
+      const flowAfter = currentAdaptiveFlow();
+      const newCurIdx = flowAfter.findIndex((c) => c.id === curCardId);
+      const nextStep = newCurIdx >= 0 ? Math.min(flowAfter.length - 1, newCurIdx + 1) : Math.min(flowAfter.length - 1, S.setupStep + 1);
+      render();
+      setTimeout(() => {
+        if (S.page === "setup" && currentAdaptiveFlow()[S.setupStep]?.id === curCardId) {
+          changeSetupStep(nextStep);
+        }
+      }, 210);
+      return;
+    }
+    if (action === "adaptive-skip") {
+      const flow = currentAdaptiveFlow();
+      const card = flow[S.setupStep];
+      if (card?.scenarioId) delete S.lifestyleDraft[card.scenarioId];
+      const after = currentAdaptiveFlow();
+      return changeSetupStep(Math.min(after.length - 1, S.setupStep + 1));
+    }
+    if (action === "adaptive-jump") {
+      const setup = $<HTMLFormElement>("#setup-form");
+      if (setup) copySetupFields(formValues(setup));
+      const target = Number(kind);
+      const flow = currentAdaptiveFlow();
+      if (!Number.isInteger(target) || target < 0 || target >= flow.length) return;
+      return changeSetupStep(target);
+    }
     if (action === "accept-all-habits") {
       const key = traits.find(({ k }) => k === id)?.k;
       if (!key || !S.profileDraft) return;
       S.profileDraft.tolerances[key] = [1, 5];
-      const group = el.closest("fieldset, .habit-topic-card");
-      group?.querySelectorAll<HTMLSelectElement>("select[data-range]").forEach((select) => {
-        select.value = select.dataset.side === "0" ? "1" : "5";
-      });
+      render();
       syncProfileProgressUi();
       return;
     }
@@ -6321,17 +6629,28 @@ function formValues(form: HTMLFormElement): Record<string, string> {
 function copySetupFields(data: Record<string, string>) {
   const p = S.profileDraft;
   if (!p) return;
-  if (S.setupStep === 0) {
+  const card = currentAdaptiveFlow()[S.setupStep];
+  if (card?.kind === "basics") {
     Object.assign(p, {
-      name: data.name, school: data.school, hometown: data.hometown, area: data.area,
-      age: Number(data.age), budget_min: Number(data.budget_min),
-      budget_max: Number(data.budget_max), move_days: Number(data.move_days),
+      name: data.name ?? p.name,
+      school: data.school ?? p.school,
+      hometown: data.hometown ?? p.hometown,
+      area: data.area ?? p.area,
+      age: data.age ? Number(data.age) : p.age,
+      budget_min: data.budget_min ? Number(data.budget_min) : p.budget_min,
+      budget_max: data.budget_max ? Number(data.budget_max) : p.budget_max,
+      move_days: data.move_days !== undefined && data.move_days !== "" ? Number(data.move_days) : p.move_days,
     });
-  } else if (S.setupStep === setupReviewStep) {
+  } else if (card?.kind === "review") {
     Object.assign(p, {
-      gender: data.gender, preferred_gender: data.preferred_gender, bio: data.bio,
-      smoking: Boolean(data.smoking), no_smoking: Boolean(data.no_smoking),
-      pets: Boolean(data.pets), no_pets: Boolean(data.no_pets), active: Boolean(data.active),
+      gender: data.gender ?? p.gender,
+      preferred_gender: data.preferred_gender ?? p.preferred_gender,
+      bio: data.bio ?? p.bio,
+      smoking: Boolean(data.smoking),
+      no_smoking: Boolean(data.no_smoking),
+      pets: Boolean(data.pets),
+      no_pets: Boolean(data.no_pets),
+      active: Boolean(data.active),
     });
   }
 }
@@ -6677,30 +6996,48 @@ async function submit(form: HTMLFormElement) {
       return;
     }
     if (f === "setup-form") {
-      if (S.busy || S.me.profile.profile_complete) return;
+      if (S.busy || (S.me.profile.profile_complete && !S.setupRecheck)) return;
       copySetupFields(data);
       const p = S.profileDraft;
-      if (S.setupStep === 0 && (p.name.trim().length < 2 || p.budget_min > p.budget_max))
-        return changeSetupStep(0, p.name.trim().length < 2
+      const flow = currentAdaptiveFlow();
+      const card = flow[S.setupStep];
+      const reviewIdx = flow.length - 1;
+      if (card?.kind === "basics" && (p.name.trim().length < 2 || p.budget_min > p.budget_max))
+        return changeSetupStep(S.setupStep, p.name.trim().length < 2
           ? "Tên hiển thị cần có ít nhất 2 ký tự."
           : "Ngân sách tối đa cần bằng hoặc lớn hơn mức tối thiểu.");
-      if (S.setupStep === 2) {
-        const invalid = invalidPreference(p);
-        if (invalid)
-          return changeSetupStep(2, `${invalid.name}: chọn lại để câu đầu đứng trước hoặc trùng với câu cuối trong danh sách.`);
+      if (card?.kind === "habit_tolerance" && card.habitKey) {
+        const k = card.habitKey;
+        const tr = traits.find((t) => t.k === k)!;
+        if (!p.habits[k]) return changeSetupStep(S.setupStep, `Hãy chọn thói quen “${tr.name}” của bạn trước khi tiếp tục.`);
+        const [s, e] = p.tolerances[k];
+        if (!s || !e || s > e) return changeSetupStep(S.setupStep, `Hãy chọn khoảng bạn chấp nhận ở mục “${tr.name}”.`);
       }
-      if (S.setupStep < setupReviewStep) return changeSetupStep(S.setupStep + 1);
+      if (card && card.kind !== "review") {
+        const afterFlow = currentAdaptiveFlow();
+        const curIdx = afterFlow.findIndex((c) => c.id === card.id);
+        const nextIdx = curIdx >= 0 ? Math.min(afterFlow.length - 1, curIdx + 1) : Math.min(afterFlow.length - 1, S.setupStep + 1);
+        return changeSetupStep(nextIdx);
+      }
+      const invalid = invalidPreference(p);
+      if (invalid) {
+        const hIdx = flow.findIndex((c) => c.habitKey === invalid.k);
+        return changeSetupStep(hIdx >= 0 ? hIdx : 0, `${invalid.name}: hãy chọn khoảng mức bạn chấp nhận ở người ở cùng.`);
+      }
       if ((p.smoking && p.no_smoking) || (p.pets && p.no_pets))
-        return changeSetupStep(setupReviewStep, "Hãy kiểm tra các lựa chọn về hút thuốc và thú cưng đang mâu thuẫn.");
+        return changeSetupStep(reviewIdx, "Hãy kiểm tra các lựa chọn về hút thuốc và thú cưng đang mâu thuẫn.");
       S.busy = true;
       S.setupError = "";
       render();
       try {
         await send("/profile", { ...p, lifestyle_answers: S.lifestyleDraft }, "PUT");
+        const wasRecheck = S.setupRecheck;
+        S.setupRecheck = false;
         await refreshMe();
         S.discover = null;
-        notify("Đã lưu hồ sơ. Bạn có thể bắt đầu khám phá.");
-        return navigate(S.listingReturn ? afterAuthentication() : "discover");
+        S.recommendations = null;
+        notify(wasRecheck ? "Đã cập nhật hồ sơ và 12 chủ đề sống chung." : "Đã lưu hồ sơ. Bạn có thể bắt đầu khám phá.");
+        return navigate(wasRecheck ? "profile" : S.listingReturn ? afterAuthentication() : "discover");
       } catch (error) {
         S.setupError = error instanceof Error ? error.message : "Chưa lưu được hồ sơ.";
       } finally {
@@ -7039,7 +7376,10 @@ document.addEventListener("change", (e) => {
     return;
   }
   const value = Number(control.value);
-  if (matchHabit) p.habits[key] = value;
+  if (matchHabit) {
+    p.habits[key] = value;
+    if (S.page === "profile") render();
+  }
   if (matchWeight) p.weights[key] = value;
   if (range) p.tolerances[key][side === "1" ? 1 : 0] = value;
   syncProfileProgressUi();

@@ -9,6 +9,7 @@ import { openDatabase } from "../src/db.js";
 import { clearDemo, seedDemo } from "../src/demo-seed.js";
 import { DEFAULT_H, DEFAULT_T, DEFAULT_W } from "../src/matching.js";
 import {
+  buildAdaptiveFlow,
   checkProfileConsistency,
   compareLifestyle,
   scenarioGroups,
@@ -109,9 +110,9 @@ async function registerCompleteUser(
   });
 }
 
-test("bộ câu hỏi tâm lý 16 tình huống theo 4 nhóm và kiểm tra mâu thuẫn hoạt động chính xác", async (t) => {
+test("bộ câu hỏi 12 nhóm A–L, rẽ nhánh thích nghi và kiểm tra mâu thuẫn hoạt động chính xác", async (t) => {
   assert.equal(scenarioGroups.length, 4);
-  assert.equal(scenarios.length, 16);
+  assert.equal(scenarios.length, 37);
   const newIds = [
     "noise_light",
     "ac_temp",
@@ -125,17 +126,80 @@ test("bộ câu hỏi tâm lý 16 tình huống theo 4 nhóm và kiểm tra mâu
     assert.ok(found, `Thiếu tình huống ${id}`);
     assert.equal(found.options.length, 3);
   }
+  const deepALIds = [
+    "late_freq",
+    "kitchen_waste",
+    "guest_notice",
+    "allergy_health",
+    "pet_attitude",
+    "noise_level",
+    "noise_cutoff",
+    "ac_usage",
+    "ac_sleep_temp",
+    "share_personal",
+    "accept_sharing",
+    "cook_freq",
+    "food_smell",
+    "common_space_freq",
+    "space_split",
+    "wc_clean_habit",
+    "wc_clean_freq",
+    "conflict_react",
+    "feedback_pref",
+    "privacy_need",
+    "interaction_want",
+  ];
+  for (const id of deepALIds) {
+    const found = scenarios.find((s) => s.id === id);
+    assert.ok(found, `Thiếu câu hỏi chuyên sâu A–L: ${id}`);
+    assert.ok(found.options.length >= 4 && found.options.length <= 6);
+  }
 
-  // Unit check: consistency warnings
+  // Adaptive branching check: người ngủ sớm + không nấu + không dùng điều hòa + ít khách + dị ứng lông thú
+  const prunedFlow = buildAdaptiveFlow(
+    { habits: { sleep: 1, clean: 4, guests: 1, pets: 1 } },
+    { cook_freq: 1, ac_usage: 1, allergy_health: 2 },
+  );
+  const prunedIds = new Set(prunedFlow.map((c) => c.scenarioId).filter(Boolean));
+  assert.equal(prunedIds.has("late_freq"), false, "Ngủ sớm trước 23h bỏ qua câu tần suất thức khuya");
+  assert.equal(prunedIds.has("kitchen_waste"), false, "Không nấu ăn bỏ qua câu xử lý rác thực phẩm");
+  assert.equal(prunedIds.has("ac_sleep_temp"), false, "Không bật điều hòa bỏ qua câu nhiệt độ ngủ");
+  assert.equal(prunedIds.has("guest_notice"), false, "Hầu như không mời khách bỏ qua câu cách báo trước");
+  assert.equal(prunedIds.has("pet_attitude"), false, "Dị ứng lông động vật bỏ qua câu cảm nhận với thú cưng");
+  assert.equal(prunedIds.has("food_smell"), true, "Không nấu ăn vẫn giữ câu nhạy cảm mùi thức ăn");
+
+  // Adaptive branching check: người thức khuya + hay nấu + bật điều hòa đêm + hay có khách + không dị ứng
+  const fullFlow = buildAdaptiveFlow(
+    { habits: { sleep: 4, clean: 3, guests: 4, pets: 1 } },
+    { cook_freq: 4, ac_usage: 4, allergy_health: 1 },
+  );
+  const fullIds = new Set(fullFlow.map((c) => c.scenarioId).filter(Boolean));
+  assert.equal(fullIds.has("late_freq"), true);
+  assert.equal(fullIds.has("kitchen_waste"), true);
+  assert.equal(fullIds.has("ac_sleep_temp"), true);
+  assert.equal(fullIds.has("guest_notice"), true);
+  assert.equal(fullIds.has("pet_attitude"), true);
+  assert.ok(fullFlow.find((c) => c.scenarioId === "late_freq")?.contextNote?.includes("sau 0 giờ"));
+
+  // Unit check: consistency warnings (bao gồm cả cảnh báo chéo A–L mới)
   const warnings = checkProfileConsistency(
     {
       bio: "Mình hay thức khuya làm bài đến 2h sáng, không dẫn bạn về phòng và đang nuôi 1 bé mèo.",
       budget_max: 1500,
       pets: false,
+      smoking: true,
       habits: { sleep: 1, clean: 3, guests: 5, pets: 1 },
       tolerances: { sleep: [1, 1], clean: [3, 3], guests: [5, 5], pets: [1, 1] },
     },
-    { ac_temp: 2, overnight: 1, partner_visit: 3 },
+    {
+      ac_temp: 2,
+      overnight: 1,
+      partner_visit: 3,
+      late_freq: 5,
+      allergy_health: 4,
+      noise_level: 5,
+      noise_cutoff: 2,
+    },
   );
   assert.ok(
     warnings.some((w) => w.field === "habits.sleep"),
@@ -161,30 +225,53 @@ test("bộ câu hỏi tâm lý 16 tình huống theo 4 nhóm và kiểm tra mâu
     warnings.some((w) => w.field === "tolerances"),
     "Phải nhắc khi cả 4 ngưỡng chấp nhận đều khóa đúng 1 mức",
   );
-
-  // Compare lifestyle with new scenarios
-  const diff = compareLifestyle(
-    { ac_temp: 1, partner_visit: 1, money_style: 1 },
-    { ac_temp: 3, partner_visit: 3, money_style: 1 },
+  assert.ok(
+    warnings.some((w) => w.field === "lifestyle.late_freq"),
+    "Phải bắt mâu thuẫn ngủ trước 23h nhưng thức khuya gần như mỗi ngày",
   );
-  assert.equal(diff.compared, 3);
-  assert.equal(diff.aligned, 1);
-  assert.equal(diff.discuss.length, 2);
+  assert.ok(
+    warnings.some((w) => w.field === "lifestyle.allergy_health"),
+    "Phải bắt mâu thuẫn nhạy cảm khói thuốc nhưng bật đang hút thuốc",
+  );
+  assert.ok(
+    warnings.some((w) => w.field === "lifestyle.noise_level"),
+    "Phải bắt mâu thuẫn hay gây ồn đêm nhưng chỉ chịu ồn trước 21h",
+  );
 
-  // API check: PUT /api/profile saves new scenarios, returns warnings, rejects out-of-range value
+  // Compare lifestyle: câu tình huống 3 mức yêu cầu trùng; thang 4-6 mức cho phép lệch 1 nấc nhẹ
+  const diff = compareLifestyle(
+    { ac_temp: 1, partner_visit: 1, money_style: 1, ac_sleep_temp: 2, wc_clean_freq: 1 },
+    { ac_temp: 3, partner_visit: 3, money_style: 1, ac_sleep_temp: 3, wc_clean_freq: 4 },
+  );
+  assert.equal(diff.compared, 5);
+  assert.equal(diff.aligned, 2);
+  assert.equal(diff.discuss.length, 3);
+
+  // API check: PUT /api/profile saves both old and deep A-L answers, rejects out-of-range
   const { session } = await setupServer(t);
   const alice = session();
   const res = await registerCompleteUser(alice, "alice-q@test.vn", "Alice Tâm Lý", {
     bio: "Mình hay thức khuya cày đồ án khuya nhưng lại chọn nhầm giờ ngủ sớm.",
     habits: { ...DEFAULT_H, sleep: 1 },
-    lifestyle_answers: { ac_temp: 1, noise_light: 2, partner_visit: 1, money_style: 1 },
+    lifestyle_answers: {
+      ac_temp: 1,
+      noise_light: 2,
+      partner_visit: 1,
+      money_style: 1,
+      allergy_health: 2,
+      ac_sleep_temp: 2,
+      wc_clean_freq: 2,
+      noise_cutoff: 5,
+    },
   });
   assert.equal(res.ok, true);
   assert.ok(Array.isArray(res.warnings) && res.warnings.length >= 1);
 
   const me = await alice("GET", "/me");
   assert.equal(me.lifestyle_answers.ac_temp, 1);
-  assert.equal(me.lifestyle_answers.partner_visit, 1);
+  assert.equal(me.lifestyle_answers.allergy_health, 2);
+  assert.equal(me.lifestyle_answers.ac_sleep_temp, 2);
+  assert.equal(me.lifestyle_answers.noise_cutoff, 5);
 
   await alice(
     "PUT",
