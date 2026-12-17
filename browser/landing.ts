@@ -57,6 +57,8 @@ const CLOSING_LQIP =
 
 const HOME_SVG =
   '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>';
+const BRAND_MARK_SVG =
+  '<path d="M3 10.5 12 3l9 7.5"/><path d="M6.5 21v-5.5a2.75 2.75 0 0 1 5.5 0V21" stroke="#8be3bd"/><path d="M12 21v-5.5a2.75 2.75 0 0 1 5.5 0V21" stroke="#f0b34b"/>';
 const CHECK_CIRCLE_SVG =
   '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>';
 const ARROW_SVG =
@@ -386,7 +388,7 @@ const FAQ_ITEMS: ReadonlyArray<{ q: string; a: string }> = [
 ];
 
 function brandMarkup(isLink = false): string {
-  const inner = `<span class="brand-symbol">${ico(HOME_SVG, 20)}</span><span>Roommate<span class="lp-brand-accent">Match</span></span>`;
+  const inner = `<span class="brand-symbol">${ico(BRAND_MARK_SVG, 20)}</span><span>Roommate<span class="lp-brand-accent">Match</span></span>`;
   return isLink
     ? `<a class="brand-line lp-brand" href="/" data-action="lp-home">${inner}</a>`
     : `<div class="brand-line lp-brand">${inner}</div>`;
@@ -709,6 +711,7 @@ export function renderLandingPage(): string {
       <section class="lp-hero">
         <div class="lp-container lp-hero-grid">
           <div class="lp-hero-copy">
+            <div class="lp-brand-stamp"><span class="lp-stamp-dot" aria-hidden="true"></span>Hà Đông · Thanh Xuân · Cầu Giấy</div>
             <h1>Ở ghép đỡ lệch pha,<br>tìm phòng khỏi mù mờ.</h1>
             <p class="lp-hero-lead">So kỹ giờ ngủ, điều hòa, dọn dẹp và ranh giới hai chiều tại Hà Đông, Thanh Xuân, Cầu Giấy. Kèm bảng tin tìm trọ rõ điện nước và chợ pass đồ sinh viên quanh khu bạn ở.</p>
             <form id="lp-quick-search" class="lp-quick-search" aria-label="Tìm nhanh phòng trọ, đồ pass hoặc bạn ở ghép">
@@ -800,19 +803,34 @@ export function renderLandingPage(): string {
           </div>
           <div class="lp-eco-grid">
             <article class="lp-eco-card">
-              <h3>Ghép bạn hai chiều và thử sống chung</h3>
-              <p>16 tình huống đời thực từ điều hòa mùa nóng, người yêu ghé phòng đến cách nhắc tiền — nói trước khi đặt cọc.</p>
-              <a href="/?register=1" class="lp-sample-link" data-action="go-auth" data-mode="register">Làm hồ sơ 2 phút</a>
+              <div class="lp-eco-media" style="background-image:url('/static/media/bg-morning-apartment.webp')">
+                <span class="lp-eco-tag">Nếp sống hai chiều</span>
+              </div>
+              <div class="lp-eco-body">
+                <h3>Ghép bạn hai chiều và thử sống chung</h3>
+                <p>16 tình huống đời thực từ điều hòa mùa nóng, người yêu ghé phòng đến cách nhắc tiền — nói trước khi đặt cọc.</p>
+                <a href="/?register=1" class="lp-sample-link" data-action="go-auth" data-mode="register">Làm hồ sơ 2 phút</a>
+              </div>
             </article>
             <article class="lp-eco-card">
-              <h3>Tìm trọ, ở ghép và sang nhượng</h3>
-              <p>Tách rõ tiền phòng, cọc, giá điện nước, phí dịch vụ và tự đánh dấu những khoản còn thiếu để bạn nhớ hỏi chủ nhà.</p>
-              <a href="/?tin=all" class="lp-sample-link" data-page="listings">Xem bảng tin phòng</a>
+              <div class="lp-eco-media" style="background-image:url('/static/media/bg-golden-terrace.webp')">
+                <span class="lp-eco-tag">Minh bạch điện nước</span>
+              </div>
+              <div class="lp-eco-body">
+                <h3>Tìm trọ, ở ghép và sang nhượng</h3>
+                <p>Tách rõ tiền phòng, cọc, giá điện nước, phí dịch vụ và tự đánh dấu những khoản còn thiếu để bạn nhớ hỏi chủ nhà.</p>
+                <a href="/?tin=all" class="lp-sample-link" data-page="listings">Xem bảng tin phòng</a>
+              </div>
             </article>
             <article class="lp-eco-card">
-              <h3>Chợ Pass đồ sinh viên quanh khu</h3>
-              <p>Nhượng lại bàn học, tủ lạnh mini, quạt, đệm hay đồ tặng miễn phí ngay trong quận — gặp trực tiếp xem đồ, không cọc mù.</p>
-              <a href="/?pass-do=all" class="lp-sample-link" data-page="pass-market">Dạo chợ Pass đồ</a>
+              <div class="lp-eco-media" style="background-image:url('/static/media/bg-daylight-study.webp')">
+                <span class="lp-eco-tag">Pass đồ quanh khu</span>
+              </div>
+              <div class="lp-eco-body">
+                <h3>Chợ Pass đồ sinh viên quanh khu</h3>
+                <p>Nhượng lại bàn học, tủ lạnh mini, quạt, đệm hay đồ tặng miễn phí ngay trong quận — gặp trực tiếp xem đồ, không cọc mù.</p>
+                <a href="/?pass-do=all" class="lp-sample-link" data-page="pass-market">Dạo chợ Pass đồ</a>
+              </div>
             </article>
           </div>
         </div>

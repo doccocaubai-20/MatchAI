@@ -228,6 +228,9 @@ function svg(d: string, size = 19): string {
   return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle">${d}</svg>`;
 }
 
+const BRAND_MARK_SVG =
+  '<path d="M3 10.5 12 3l9 7.5"/><path d="M6.5 21v-5.5a2.75 2.75 0 0 1 5.5 0V21" stroke="#8be3bd"/><path d="M12 21v-5.5a2.75 2.75 0 0 1 5.5 0V21" stroke="#f0b34b"/>';
+
 const svgPaths: Record<string, string> = {
   home: '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
   discover: '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>',
@@ -675,7 +678,17 @@ function scoreRingSvg(score: number, personId = "") {
     ? `<button type="button" class="score-pill ${tier}" data-action="view-person" data-id="${esc(personId)}" title="${tip}" aria-label="Điểm tổng hợp ${clamped} trên 100 — xem chi tiết">${inner}</button>`
     : `<div class="score-pill ${tier}" title="${tip}" aria-label="Điểm tổng hợp ${clamped} trên 100">${inner}</div>`;
 }
-function hdr(_kicker: string, heading: string, subtitle = "", action = "") {
+function hdr(
+  _kicker: string,
+  heading: string,
+  subtitle = "",
+  action = "",
+  scene?: "listings" | "discover" | "pass" | "house" | "inbox",
+  tag?: string,
+) {
+  if (scene) {
+    return `<section class="intro page-hero-banner scene-${scene}"><div>${tag ? `<span class="hero-scene-tag"><span class="hero-scene-dot" aria-hidden="true"></span>${esc(tag)}</span>` : ""}<h1>${heading}</h1>${subtitle ? `<p>${subtitle}</p>` : ""}</div>${action ? `<div class="intro-actions">${action}</div>` : ""}</section>`;
+  }
   return `<div class="intro"><div><h1>${heading}</h1>${subtitle ? `<p>${subtitle}</p>` : ""}</div>${action ? `<div class="intro-actions">${action}</div>` : ""}</div>`;
 }
 function badge(s: ApiResponses["/invites"]["invites"][number]["status"]) {
@@ -697,6 +710,30 @@ function avatar(name: string, variant = "") {
 }
 function dataEmpty(icon: string, h: string, p: string, action = "") {
   return `<div class="empty"><div class="empty-symbol">${icon}</div><h3>${h}</h3><p>${p}</p>${action}</div>`;
+}
+function visualEmpty(opts: {
+  image: string;
+  badge: string;
+  title: string;
+  desc: string;
+  pills?: string[];
+  actions?: string;
+}) {
+  const pillsHtml = opts.pills?.length
+    ? `<div class="empty-visual-pills">${opts.pills.map((x) => `<span class="empty-visual-pill">${esc(x)}</span>`).join("")}</div>`
+    : "";
+  const actionsHtml = opts.actions ? `<div class="empty-visual-actions">${opts.actions}</div>` : "";
+  return `<section class="empty-visual">
+    <div class="empty-visual-media" style="background-image:url('${esc(opts.image)}')">
+      <span class="empty-visual-badge">${esc(opts.badge)}</span>
+    </div>
+    <div class="empty-visual-body">
+      <h3>${opts.title}</h3>
+      <p>${opts.desc}</p>
+      ${pillsHtml}
+      ${actionsHtml}
+    </div>
+  </section>`;
 }
 function foot() {
   return `<div class="page-foot">RoommateMatch · Điểm tương thích giúp bạn chọn người để trò chuyện. Hẹn gặp ở nơi công cộng và kiểm tra thông tin trước khi đặt cọc.</div>`;
@@ -827,7 +864,7 @@ function auth() {
   return `<div class="auth-screen">
     <section class="auth-art">
       <a class="brand-line" href="/" data-action="go-landing" style="color:inherit;text-decoration:none">
-        <span class="brand-symbol">${svg(svgPaths.home, 22)}</span>
+        <span class="brand-symbol">${svg(BRAND_MARK_SVG, 22)}</span>
         <span>Roommate<span style="color:#7ef3ca">Match</span></span>
       </a>
       <div style="margin:36px 0">
@@ -939,7 +976,7 @@ function chrome(content: string) {
   let u = S.me.user,
     p = S.me.profile,
     avatarName = u.name;
-  return `<div class="layout"><div class="sidebar-scrim ${S.mobile ? "open" : ""}" data-action="close-mobile-menu"></div><aside class="sidebar ${S.mobile ? "open" : ""}"><div class="brand" data-page="home"><span class="brand-symbol">${svg(svgPaths.home, 19)}</span><div><div class="brandname">Roommate<span>Match</span></div><div class="brandsub">Ở ghép hợp nếp sống</div></div></div><nav class="nav">${nav("home", "Tổng quan", icons.home)}${nav("discover", "Tìm bạn ở ghép", icons.discover)}${nav("listings", "Tìm trọ và ở ghép", svg(svgPaths.listings))}${nav("pass-market", "Chợ Pass đồ", svg(svgPaths.passBag))}${nav("contract-scan", "Soi hợp đồng thuê trọ", svg(svgPaths.checkCircle))}${nav("saved", "Hồ sơ đã lưu", icons.saved)}${nav("inbox", "Tin nhắn và kết nối", icons.inbox, activityBadge("nav-badge"))}${nav("house", "Góc sống chung", icons.house)}${nav("profile", "Hồ sơ của tôi", icons.profile)}${nav("settings", "Cài đặt", icons.settings)}${u.is_admin ? nav("admin", "Quản trị", icons.admin) : ""}</nav></aside><main class="main"><header class="topbar"><div class="topbar-inner"><div class="toolbar-side"><button class="iconbtn top-menu" data-action="menu" aria-label="Mở menu">${svg(svgPaths.menu, 18)}</button><a class="topbar-brand" href="#home" data-page="home"><span class="brand-symbol">${svg(svgPaths.home, 18)}</span><div class="brandname">Roommate<span>Match</span></div></a></div><nav class="topnav" aria-label="Điều hướng chính">${topnavBtn("discover", "Tìm bạn", ["discover", "saved"])}${topnavBtn("listings", "Tìm trọ", ["listings", "listing-detail", "my-listing"])}${topnavBtn("pass-market", "Chợ Pass", ["pass-market", "pass-detail", "my-pass"])}${topnavBtn("inbox", "Tin nhắn", ["inbox", "chat"], activityBadge("nav-badge"))}${topnavBtn("house", "Nhà chung", ["house", "house-detail"])}</nav><div class="toolbar-side"><details class="quick-post-dropdown"><summary class="btn btn-primary btn-sm">+ Đăng tin</summary><div class="quick-post-popover"><button type="button" class="quick-post-item" data-action="manage-listing">${svg(svgPaths.listings, 15)}<span>Đăng tin phòng / ở ghép</span></button><button type="button" class="quick-post-item" data-action="manage-pass">${svg(svgPaths.passBag, 15)}<span>Đăng món đồ Pass</span></button><button type="button" class="quick-post-item" data-page="contract-scan">${svg(svgPaths.checkCircle, 15)}<span>Soi hợp đồng thuê trọ</span></button></div></details><button class="iconbtn activity-button" data-action="go-activity" aria-label="Hoạt động kết nối" title="Hoạt động kết nối">${svg(svgPaths.inbox, 18)}${activityBadge()}</button>${topbarUserMenu(u, avatarName)}</div></div></header><div class="pageview">${S.page === "home" || S.page === "setup" ? "" : publicBanner()}${content}${foot()}</div></main>${mobileNavigation()}</div>${S.dialog ? dialogMarkup() : ""}`;
+  return `<div class="layout"><div class="sidebar-scrim ${S.mobile ? "open" : ""}" data-action="close-mobile-menu"></div><aside class="sidebar ${S.mobile ? "open" : ""}"><div class="brand" data-page="home"><span class="brand-symbol">${svg(BRAND_MARK_SVG, 19)}</span><div><div class="brandname">Roommate<span>Match</span></div><div class="brandsub">Ở ghép hợp nếp sống</div></div></div><nav class="nav">${nav("home", "Tổng quan", icons.home)}${nav("discover", "Tìm bạn ở ghép", icons.discover)}${nav("listings", "Tìm trọ và ở ghép", svg(svgPaths.listings))}${nav("pass-market", "Chợ Pass đồ", svg(svgPaths.passBag))}${nav("contract-scan", "Soi hợp đồng thuê trọ", svg(svgPaths.checkCircle))}${nav("saved", "Hồ sơ đã lưu", icons.saved)}${nav("inbox", "Tin nhắn và kết nối", icons.inbox, activityBadge("nav-badge"))}${nav("house", "Góc sống chung", icons.house)}${nav("profile", "Hồ sơ của tôi", icons.profile)}${nav("settings", "Cài đặt", icons.settings)}${u.is_admin ? nav("admin", "Quản trị", icons.admin) : ""}</nav></aside><main class="main"><header class="topbar"><div class="topbar-inner"><div class="toolbar-side"><button class="iconbtn top-menu" data-action="menu" aria-label="Mở menu">${svg(svgPaths.menu, 18)}</button><a class="topbar-brand" href="#home" data-page="home"><span class="brand-symbol">${svg(BRAND_MARK_SVG, 18)}</span><div class="brandname">Roommate<span>Match</span></div></a></div><nav class="topnav" aria-label="Điều hướng chính">${topnavBtn("discover", "Tìm bạn", ["discover", "saved"])}${topnavBtn("listings", "Tìm trọ", ["listings", "listing-detail", "my-listing"])}${topnavBtn("pass-market", "Chợ Pass", ["pass-market", "pass-detail", "my-pass"])}${topnavBtn("inbox", "Tin nhắn", ["inbox", "chat"], activityBadge("nav-badge"))}${topnavBtn("house", "Nhà chung", ["house", "house-detail"])}</nav><div class="toolbar-side"><details class="quick-post-dropdown"><summary class="btn btn-primary btn-sm">+ Đăng tin</summary><div class="quick-post-popover"><button type="button" class="quick-post-item" data-action="manage-listing">${svg(svgPaths.listings, 15)}<span>Đăng tin phòng / ở ghép</span></button><button type="button" class="quick-post-item" data-action="manage-pass">${svg(svgPaths.passBag, 15)}<span>Đăng món đồ Pass</span></button><button type="button" class="quick-post-item" data-page="contract-scan">${svg(svgPaths.checkCircle, 15)}<span>Soi hợp đồng thuê trọ</span></button></div></details><button class="iconbtn activity-button" data-action="go-activity" aria-label="Hoạt động kết nối" title="Hoạt động kết nối">${svg(svgPaths.inbox, 18)}${activityBadge()}</button>${topbarUserMenu(u, avatarName)}</div></div></header><div class="pageview">${S.page === "home" || S.page === "setup" ? "" : publicBanner()}${content}${foot()}</div></main>${mobileNavigation()}</div>${S.dialog ? dialogMarkup() : ""}`;
 }
 function homePage() {
   const { profile, user, limits } = S.me;
@@ -1050,8 +1087,9 @@ function homePage() {
         <div class="dash-tile-foot">${button(savedCount ? "go-saved-nav" : "go-discover", savedCount ? "Mở hồ sơ đã lưu" : "Mở trang Tìm bạn", "btn btn-outline btn-sm full", savedCount ? 'data-page="saved"' : "")}</div>
       </article>`;
 
-  return `<section class="dash-header">
+  return `<section class="dash-header dash-hero-banner">
       <div class="dash-header-copy">
+        <span class="hero-scene-tag"><span class="hero-scene-dot" aria-hidden="true"></span>Không gian ở ghép của bạn</span>
         <h1 class="dash-title">Chào ${esc(cleanName)}</h1>
         <p class="dash-subtitle">${esc(subtitle)}</p>
       </div>
@@ -1145,7 +1183,7 @@ const listingDate = (value: string) => value.split("-").reverse().join("/");
 
 function publicListingsShell(content: string) {
   return `<main class="public-listings"><header class="public-listings-header">
-    <a class="brand-line" href="/" data-action="go-landing"><span class="brand-symbol">${svg(svgPaths.home, 19)}</span><span class="brandname">Roommate<span>Match</span></span></a>
+    <a class="brand-line" href="/" data-action="go-landing"><span class="brand-symbol">${svg(BRAND_MARK_SVG, 19)}</span><span class="brandname">Roommate<span>Match</span></span></a>
     <nav style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
       <a href="/?tin=all" data-page="listings" style="font-size:13.5px;font-weight:600;color:${S.page === "listings" || S.page === "listing-detail" ? "var(--forest)" : "var(--text-muted)"}">Tìm trọ và ở ghép</a>
       <a href="/?pass-do=all" data-page="pass-market" style="font-size:13.5px;font-weight:600;color:${S.page === "pass-market" || S.page === "pass-detail" ? "var(--forest)" : "var(--text-muted)"}">Chợ Pass đồ</a>
@@ -1207,7 +1245,7 @@ function listingsPage() {
   const activeFilterCount = [filters.q, filters.kind, filters.max_price, filters.listing_type].filter(Boolean).length;
   const sheetOpen = uxState.filterSheetOpen === "listings";
   return `${hdr("TÌM TRỌ VÀ Ở GHÉP", "Phòng trọ, ở ghép và sang nhượng", "Rõ tiền phòng, cọc, điện nước và danh sách mục cần hỏi trước khi xem.",
-      `<div class="connection-actions"><button type="button" class="btn btn-outline btn-sm" data-action="ux-open-qf" data-value="listings">Gợi ý 1 phút</button><a class="btn btn-outline btn-sm" href="#contract-scan" data-page="contract-scan">Soi hợp đồng thuê trọ</a>${button("manage-listing", "Đăng tin phòng")}</div>`)}
+      `<div class="connection-actions"><button type="button" class="btn btn-outline btn-sm" data-action="ux-open-qf" data-value="listings">Gợi ý 1 phút</button><a class="btn btn-outline btn-sm" href="#contract-scan" data-page="contract-scan">Soi hợp đồng thuê trọ</a>${button("manage-listing", "Đăng tin phòng")}</div>`, "listings", "Hà Đông · Thanh Xuân · Cầu Giấy")}
     ${smartSearchBarHtml("listings", "Gõ tự nhiên: ví dụ “phòng khép kín Mỗ Lao dưới 2tr5, có điều hòa” hoặc “sang nhượng Triều Khúc”...")}
     <div class="ux-chip-strip" role="group" aria-label="Lọc nhanh theo trường và nhu cầu">
       ${LISTING_QUICK_CHIPS.map((ch, idx) => {
@@ -1256,6 +1294,19 @@ function listingsPage() {
         </div>
       </form>
     </div>
+    ${uxState.listingsViewMode === "list" ? `<div class="visual-shortcut-grid" role="group" aria-label="Khám phá theo khu vực Hà Nội">
+      ${[
+        { query: "Hà Đông", img: "/static/media/bg-golden-terrace.webp", title: "Hà Đông", sub: "Gần PTIT, ĐH Kiến Trúc, Mộ Lao" },
+        { query: "Thanh Xuân", img: "/static/media/bg-morning-apartment.webp", title: "Thanh Xuân", sub: "Triều Khúc, ĐH Hà Nội, Nguyễn Trãi" },
+        { query: "Cầu Giấy", img: "/static/media/closing-space.webp", title: "Cầu Giấy", sub: "ĐH Quốc Gia, Duy Tân, Xuân Thủy" },
+      ].map((card) => {
+        const active = filters.q.toLowerCase() === card.query.toLowerCase();
+        return `<button type="button" class="visual-shortcut-card ${active ? "is-active" : ""}" style="background-image:url('${card.img}')" data-action="ux-area-shortcut" data-value="${esc(card.query)}">
+          <strong>${esc(card.title)}</strong>
+          <span>${esc(card.sub)}</span>
+        </button>`;
+      }).join("")}
+    </div>` : ""}
     ${S.listingError ? dataEmpty(svg(svgPaths.alert, 24), "Chưa tải được tin", esc(S.listingError), button("reload-listings", "Thử lại", "btn btn-outline"))
       : S.listingLoading || !results ? skeletonCards(4)
       : uxState.listingsViewMode === "map" ? renderListingsMapSection(results.listings, listingLink)
@@ -1289,7 +1340,14 @@ function listingsPage() {
             </div>
           </div>
         </article>`;
-      }).join("")}</div>` : dataEmpty(svg(svgPaths.home, 24), "Chưa có tin phù hợp", "Thử chọn phân loại khác hoặc nới mức giá tối đa.")}
+      }).join("")}</div>` : visualEmpty({
+        image: "/static/media/bg-golden-terrace.webp",
+        badge: "Bảng tin phòng trọ Hà Nội",
+        title: "Chưa có tin phòng nào khớp bộ lọc",
+        desc: "Thử nới mức giá hoặc chọn một khu vực ở phía trên. Nếu bạn đang có chỗ trống, đăng tin ngay để sinh viên quanh khu nhìn thấy.",
+        pills: ["Rõ tiền điện nước", "Ước tính chia đầu người", "Bản đồ quanh trường"],
+        actions: `${button("manage-listing", "Đăng tin phòng đầu tiên")}${activeFilterCount ? button("ux-reset-listings", "Xem tất cả tin", "btn btn-outline") : ""}`,
+      })}
     ${results && !S.listingLoading && !S.listingError && uxState.listingsViewMode === "list" && (filters.offset || results.has_more) ? `<div class="connection-actions listing-pagination">
       ${filters.offset ? button("listing-page", "← Trang trước", "btn btn-outline", 'data-id="-1"') : ""}
       ${results.has_more ? button("listing-page", "Trang tiếp →", "btn btn-outline", 'data-id="1"') : ""}</div>` : ""}`;
@@ -1434,7 +1492,7 @@ function passMarketPage() {
   const activeFilterCount = [f.q, f.category, f.condition, f.max_price, f.free_only ? "1" : ""].filter(Boolean).length;
   const sheetOpen = uxState.filterSheetOpen === "pass";
   return `${hdr("CHỢ PASS ĐỒ SINH VIÊN", "Pass lại và tìm đồ phòng trọ gần bạn", "Bàn học, quạt, tủ lạnh mini, bếp từ hay đồ tặng 0đ quanh khu bạn ở — xem trực tiếp, không cọc mù.",
-      `<div class="connection-actions"><button type="button" class="btn btn-outline btn-sm" data-action="ux-open-qf" data-value="pass">Gợi ý 1 phút</button>${button("manage-pass", S.me ? "Đăng đồ pass / Tin của tôi" : "Đăng đồ pass")}</div>`)}
+      `<div class="connection-actions"><button type="button" class="btn btn-outline btn-sm" data-action="ux-open-qf" data-value="pass">Gợi ý 1 phút</button>${button("manage-pass", S.me ? "Đăng đồ pass / Tin của tôi" : "Đăng đồ pass")}</div>`, "pass", "Đồ phòng trọ gần khu bạn ở")}
     ${smartSearchBarHtml("pass", "Gõ tự nhiên: ví dụ “tủ lạnh mini dưới 2tr Hà Đông”, “bàn học gỗ”, “đồ tặng miễn phí”...")}
     <div class="ux-chip-strip" role="group" aria-label="Lọc nhanh đồ pass">
       ${PASS_QUICK_CHIPS.map((ch, idx) => {
@@ -1478,6 +1536,16 @@ function passMarketPage() {
         </div>
       </form>
     </div>
+    <div class="visual-shortcut-grid" role="group" aria-label="Danh mục nổi bật Chợ Pass">
+      ${[
+        { mode: "free", value: "", img: "/static/media/bg-daylight-study.webp", title: "Đồ tặng miễn phí 0đ", sub: "Nhận trực tiếp quanh khu trọ", active: f.free_only },
+        { mode: "category", value: "furniture", img: "/static/media/bg-journey-living.webp", title: "Bàn học và nội thất", sub: "Bàn, ghế, tủ vải, giá sách", active: f.category === "furniture" },
+        { mode: "category", value: "appliance", img: "/static/media/bg-morning-apartment.webp", title: "Tủ lạnh và điện gia dụng", sub: "Tủ lạnh mini, quạt, ấm siêu tốc", active: f.category === "appliance" },
+      ].map((card) => `<button type="button" class="visual-shortcut-card ${card.active ? "is-active" : ""}" style="background-image:url('${card.img}')" data-action="ux-pass-shortcut" data-status="${card.mode}" data-value="${card.value}">
+        <strong>${esc(card.title)}</strong>
+        <span>${esc(card.sub)}</span>
+      </button>`).join("")}
+    </div>
     ${S.passError ? dataEmpty(svg(svgPaths.alert, 24), "Chưa tải được danh sách đồ pass", esc(S.passError), button("reload-pass", "Thử lại", "btn btn-outline"))
       : S.passLoading || !results ? skeletonCards(4)
       : results.items.length ? `<div class="pass-grid">${results.items.map((item) => {
@@ -1513,7 +1581,14 @@ function passMarketPage() {
             </div>
           </div>
         </article>`;
-      }).join("")}</div>` : dataEmpty(svg(svgPaths.passBag, 26), "Chưa có món đồ phù hợp", "Thử bỏ bớt bộ lọc hoặc đăng món đồ bạn muốn pass lại.", button("manage-pass", "Đăng đồ pass"))}
+      }).join("")}</div>` : visualEmpty({
+        image: "/static/media/bg-daylight-study.webp",
+        badge: "Chợ sinh viên quanh khu",
+        title: "Chưa có món đồ nào khớp bộ lọc",
+        desc: "Đồ thanh lý của sinh viên quanh Hà Đông, Thanh Xuân, Cầu Giấy sẽ hiện tại đây. Nếu bạn chuẩn bị chuyển trọ, đăng đồ để bạn mới qua nhận trực tiếp.",
+        pills: ["Gặp trực tiếp xem đồ", "Không cọc mù", "Có mục tặng 0đ"],
+        actions: `${button("manage-pass", "Đăng đồ pass ngay")}${activeFilterCount ? button("ux-reset-pass", "Xem tất cả đồ", "btn btn-outline") : ""}`,
+      })}
     ${results && !S.passLoading && !S.passError && (f.offset || results.has_more) ? `<div class="connection-actions listing-pagination">
       ${f.offset ? button("pass-page", "← Trang trước", "btn btn-outline", 'data-id="-1"') : ""}
       ${results.has_more ? button("pass-page", "Trang tiếp →", "btn btn-outline", 'data-id="1"') : ""}</div>` : ""}`;
@@ -2111,10 +2186,17 @@ function discoverEmpty() {
 function discoverPage() {
   let d = S.discover;
   if (!S.me.profile.profile_complete)
-    return `${hdr("KHÁM PHÁ", "Tìm người ở ghép", "Hoàn thành hồ sơ để bắt đầu.")}<div style="margin-top:20px">${dataEmpty(svg(svgPaths.profile, 24), "Cần thiết lập hồ sơ", "Tạo hồ sơ thói quen và ngân sách trước khi tìm người phù hợp.", button("go-profile", "Hoàn thiện hồ sơ"))}</div>`;
+    return `${hdr("KHÁM PHÁ", "Tìm người ở ghép", "Hoàn thành hồ sơ để bắt đầu.", "", "discover", "Đối chiếu nếp sống hai chiều")}${visualEmpty({
+      image: "/static/media/hero-morning.webp",
+      badge: "Chỉ mất khoảng 2 phút",
+      title: "Hoàn thiện hồ sơ để mở gợi ý ghép đôi hai chiều",
+      desc: "Điền nhanh giờ ngủ, mức độ dọn dẹp, điều hòa và ngân sách để hệ thống tìm bạn cùng phòng hợp nếp nhất.",
+      pills: ["So khớp 2 chiều", "Biết điểm lệch trước khi ở", "Ẩn hoặc bật hồ sơ bất cứ lúc nào"],
+      actions: button("go-profile", "Hoàn thiện hồ sơ ngay"),
+    })}`;
   const activeFilterCount = [S.area, S.search, S.hometownFilter, S.maxBudget ? String(S.maxBudget) : "", S.verifiedOnly ? "1" : ""].filter(Boolean).length;
   const sheetOpen = uxState.filterSheetOpen === "discover";
-  return `${hdr("KHÁM PHÁ", "Tìm bạn ở ghép hợp nhịp", "Gợi ý những bạn đang tìm phòng trong 72 giờ qua phù hợp với lịch sinh hoạt của bạn.", `<div class="connection-actions"><button type="button" class="btn btn-outline btn-sm" data-action="ux-open-qf" data-value="discover">Gợi ý 1 phút</button>${button("go-saved", `${svg(svgPaths.bookmark, 15)} Hồ sơ đã lưu`, "btn btn-outline")}</div>`)}
+  return `${hdr("KHÁM PHÁ", "Tìm bạn ở ghép hợp nhịp", "Gợi ý những bạn đang tìm phòng trong 72 giờ qua phù hợp với lịch sinh hoạt của bạn.", `<div class="connection-actions"><button type="button" class="btn btn-outline btn-sm" data-action="ux-open-qf" data-value="discover">Gợi ý 1 phút</button>${button("go-saved", `${svg(svgPaths.bookmark, 15)} Hồ sơ đã lưu`, "btn btn-outline")}</div>`, "discover", "Đối chiếu nếp sống hai chiều")}
     ${smartSearchBarHtml("discover", "Gõ tự nhiên: ví dụ “Hà Đông dưới 2tr5 đã xác minh” hoặc “PTIT Cầu Giấy”...")}
     <div class="ux-chip-strip" role="group" aria-label="Lọc nhanh bạn ở ghép">
       ${DISCOVER_QUICK_CHIPS.map((ch, idx) => {
@@ -2950,7 +3032,7 @@ function inboxPage() {
       ),
     )
     .join("");
-  return `${hdr("KẾT NỐI HAI CHIỀU", "Lời mời và trò chuyện", "Chỉ khi hai người đồng ý mới được mở cuộc trò chuyện riêng.")}<nav class="connection-actions inbox-filters" aria-label="Lọc kết nối">${filters}</nav><div class="sectionline"><h2>Các kết nối</h2><small>${a.length} lời mời</small></div>${
+  return `${hdr("KẾT NỐI HAI CHIỀU", "Lời mời và trò chuyện", "Chỉ khi hai người đồng ý mới được mở cuộc trò chuyện riêng.", "", "inbox", "Chỉ mở chat khi cả hai đồng ý")}<nav class="connection-actions inbox-filters" aria-label="Lọc kết nối">${filters}</nav><div class="sectionline"><h2>Các kết nối</h2><small>${a.length} lời mời</small></div>${
     a.length
       ? a
           .map((r) => {
@@ -2959,14 +3041,14 @@ function inboxPage() {
             return `<div class="message-row">${avatar(peer, "purple")}<div class="info"><b>${esc(peer)} ${badge(r.status)}</b>${r.unread ? ` <span class="chip accepted">${r.unread} tin mới</span>` : ""}${r.meeting_waiting ? ` <span class="chip pending">Có lịch hẹn cần phản hồi</span>` : ""}<p>${incoming ? "Người này muốn kết nối với bạn" : "Bạn đã gửi lời mời"} · ${date(r.created)}</p>${r.listing_title ? `<p>Tin ở ghép: ${esc(r.listing_title)}</p>` : ""}</div><div class="buttons">${r.status === "pending" ? (incoming ? `${button("respond", `${svg(svgPaths.check, 14)} Chấp nhận`, "btn btn-primary btn-sm", `data-id="${r.id}" data-status="accepted"`)}${button("respond", "Từ chối", "btn btn-outline btn-sm", `data-id="${r.id}" data-status="declined"`)}` : button("respond", "Hủy lời mời", "btn btn-outline btn-sm", `data-id="${r.id}" data-status="cancelled"`)) : r.status === "accepted" ? `${button("open-chat", `${svg(svgPaths.inbox, 14)} Trò chuyện`, "btn btn-primary btn-sm", `data-id="${r.id}"`)}${button("new-house", `${svg(svgPaths.home, 14)} Tạo Góc sống chung`, "btn btn-outline btn-sm", `data-id="${r.id}"`)}` : ""}</div></div>`;
           })
           .join("")
-      : dataEmpty(
-          svg(svgPaths.mail, 26),
-          S.inboxFilter === "attention"
-            ? "Bạn đã xem hết hoạt động mới"
-            : "Chưa có kết nối ở mục này",
-          "Khi có lời mời, tin nhắn hoặc lịch hẹn mới, bạn có thể xem tại đây.",
-          button("go-discover", "Khám phá hồ sơ"),
-        )
+      : visualEmpty({
+          image: "/static/media/bg-teal-apartment.webp",
+          badge: "Kết nối hai chiều an toàn",
+          title: S.inboxFilter === "attention" ? "Bạn đã xem hết hoạt động mới" : "Chưa có kết nối nào ở mục này",
+          desc: "Khám phá hồ sơ hoặc xem tin phòng quanh trường để gửi lời mời kết nối. Chỉ khi cả hai bên đồng ý thì khung trò chuyện mới mở.",
+          pills: ["Hai bên đồng ý mới chat", "Hoàn lượt sau 48 giờ", "Cảnh báo giục cọc sớm"],
+          actions: button("go-discover", "Khám phá hồ sơ"),
+        })
   }<div class="side-note" style="margin-top:15px">Lời mời chưa được phản hồi sẽ tự hết hạn sau 48 giờ và được hoàn lượt. Bạn có thể báo cáo hoặc chặn người dùng nếu cảm thấy không an toàn.</div>`;
 }
 function meetingPanel(chat: ApiResponses["/messages"]) {
@@ -3581,7 +3663,7 @@ function housePage() {
   let hs = S.houses || [];
   const inv = S.directInvite;
   const inviteUrl = inv ? new URL(inv.url, location.origin).href : "";
-  return `${hdr("GÓC SỐNG CHUNG", "Không gian phòng của bạn", "Chia hóa đơn, thống nhất nguyên tắc sinh hoạt và check-in định kỳ để sống cùng nhau nhẹ nhàng hơn.")}
+  return `${hdr("GÓC SỐNG CHUNG", "Không gian phòng của bạn", "Chia hóa đơn, thống nhất nguyên tắc sinh hoạt và check-in định kỳ để sống cùng nhau nhẹ nhàng hơn.", "", "house", "Thỏa thuận và chia chi phí")}
     <section class="panel" style="margin-top:16px">
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap">
         <div>
@@ -3601,7 +3683,14 @@ function housePage() {
         </div>
       </div>` : ""}
     </section>
-    <div class="sectionline"><h2>Không gian của bạn</h2></div>${hs.length ? `<div class="card-grid">${hs.map((h) => `<div class="panel"><div style="margin-bottom:12px;color:var(--brand)">${svg(svgPaths.home, 32)}</div><h3>${esc(h.name)}</h3><p class="muted fsmall">${esc(h.from_name)} và ${esc(h.to_name)}</p><p class="muted fsmall">Tạo ngày ${date(h.created)}</p>${button("view-house", "Mở Góc sống chung →", "btn btn-primary", `data-id="${h.id}"`)}</div>`).join("")}</div>` : dataEmpty(svg(svgPaths.home, 36), "Chưa có Góc sống chung", "Bạn có thể tạo từ cuộc trò chuyện sau khi ghép hoặc tạo link mời bạn cùng phòng hiện tại ở ngay phía trên.", button("go-inbox", "Xem kết nối"))}`;
+    <div class="sectionline"><h2>Không gian của bạn</h2></div>${hs.length ? `<div class="card-grid">${hs.map((h) => `<div class="panel"><div style="margin-bottom:12px;color:var(--brand)">${svg(svgPaths.home, 32)}</div><h3>${esc(h.name)}</h3><p class="muted fsmall">${esc(h.from_name)} và ${esc(h.to_name)}</p><p class="muted fsmall">Tạo ngày ${date(h.created)}</p>${button("view-house", "Mở Góc sống chung →", "btn btn-primary", `data-id="${h.id}"`)}</div>`).join("")}</div>` : visualEmpty({
+      image: "/static/media/closing-space.webp",
+      badge: "Sống chung nhẹ nhàng hơn",
+      title: "Chưa có Góc sống chung nào",
+      desc: "Tạo không gian sau khi kết nối hai chiều hoặc dùng ngay ô tạo link mời phía trên để đưa bạn cùng phòng hiện tại vào dùng chung.",
+      pills: ["Chia hóa đơn 50/50", "Thỏa thuận ký và xuất PDF", "Check-in hòa giải định kỳ"],
+      actions: button("go-inbox", "Xem kết nối"),
+    })}`;
 }
 function fmtDate(iso: string | null | undefined, full = false): string {
   if (!iso) return "";
@@ -5515,7 +5604,8 @@ async function perform(action: string, el: HTMLElement) {
       return await navigate("discover");
     }
     if (action === "ux-open-sheet" && id) {
-      uxState.filterSheetOpen = id as "listings" | "pass" | "discover";
+      uxState.filterSheetOpen =
+        uxState.filterSheetOpen === id ? null : (id as "listings" | "pass" | "discover");
       render();
       return;
     }
@@ -5567,6 +5657,34 @@ async function perform(action: string, el: HTMLElement) {
       S.listingFilters.max_price = el.dataset.value ?? "";
       S.listingFilters.offset = 0;
       return await loadListingPage("listings");
+    }
+    if (action === "ux-area-shortcut") {
+      const val = el.dataset.value ?? "";
+      S.listingFilters.q = S.listingFilters.q.toLowerCase() === val.toLowerCase() ? "" : val;
+      S.listingFilters.offset = 0;
+      return await loadListingPage("listings");
+    }
+    if (action === "ux-reset-listings") {
+      S.listingFilters = { q: "", kind: "", listing_type: "", max_price: "", offset: 0 };
+      S.smartSearchQuery.listings = "";
+      S.smartSearchChips.listings = [];
+      return await loadListingPage("listings");
+    }
+    if (action === "ux-pass-shortcut") {
+      if (kind === "free") {
+        S.passFilters.free_only = !S.passFilters.free_only;
+      } else if (kind === "category") {
+        const val = (el.dataset.value ?? "") as PassCategory | "";
+        S.passFilters.category = S.passFilters.category === val ? "" : val;
+      }
+      S.passFilters.offset = 0;
+      return await loadPassPage("pass-market");
+    }
+    if (action === "ux-reset-pass") {
+      S.passFilters = { q: "", category: "", condition: "", area: "", max_price: "", free_only: false, offset: 0 };
+      S.smartSearchQuery.pass = "";
+      S.smartSearchChips.pass = [];
+      return await loadPassPage("pass-market");
     }
     if (action === "ux-pass-chip" && id) {
       const chip = PASS_QUICK_CHIPS[Number(id)];
