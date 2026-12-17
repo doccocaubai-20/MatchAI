@@ -18,7 +18,7 @@ import {
 import { insertProfile } from "./matching.js";
 import { localQueries, type Database } from "./queries.js";
 import { EMAIL, emailKey, PASSWORD_OPTIONS, strongPassword } from "./server.js";
-import { clearDemo, seedDemo } from "./demo-seed.js";
+import { clearAllNonAdminData, clearDemo, seedDemo } from "./demo-seed.js";
 import { formatPairDemoSummary, pairDemoAccount, parsePairDemoArgs } from "./pair-demo.js";
 
 export { clearDemo, seedDemo, pairDemoAccount };
@@ -179,13 +179,14 @@ async function main() {
       "demo-shift",
       "seed-demo",
       "clear-demo",
+      "clear-all-data",
       "pair-demo",
     ].includes(command) ||
     (command === "backup" && !arg1) ||
     (command === "demo-shift" && (!arg1 || !arg2))
   ) {
     throw new Error(
-      "Cách dùng: npm run manage -- create-admin | backup <file.db> | stats | demo-shift <house_id> <so_ngay> | seed-demo [--force] | clear-demo [--force] | pair-demo <email> [--partner <email>]",
+      "Cách dùng: npm run manage -- create-admin | backup <file.db> | stats | demo-shift <house_id> <so_ngay> | seed-demo [--force] | clear-demo [--force] | clear-all-data --force | pair-demo <email> [--partner <email>]",
     );
   }
   const filename = defaultDatabase();
@@ -216,6 +217,12 @@ async function main() {
     if (command === "clear-demo") {
       const force = process.argv.includes("--force");
       const result = await clearDemo(c, { force });
+      if (!result.ok) process.exitCode = 1;
+      return;
+    }
+    if (command === "clear-all-data") {
+      const force = process.argv.includes("--force");
+      const result = await clearAllNonAdminData(c, { force });
       if (!result.ok) process.exitCode = 1;
       return;
     }

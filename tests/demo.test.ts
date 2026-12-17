@@ -5,7 +5,8 @@ import { evaluate, getProfile } from "../src/matching.js";
 import { createClient } from "@libsql/client";
 import { initializeCloudSchema } from "../src/cloud-db.js";
 import { batchedCloudQueries, localQueries } from "../src/queries.js";
-import { clearDemo, seedDemo } from "../src/demo-seed.js";
+import { clearAllNonAdminData, clearDemo, seedDemo } from "../src/demo-seed.js";
+import { createAdmin } from "../src/manage.js";
 
 test("seed-demo tạo đúng số lượng hồ sơ, listings và tài khoản demo", async () => {
   const c = openDatabase(":memory:");
@@ -290,5 +291,61 @@ test("điểm tổng hợp phân biệt được các hồ sơ đều chấp nh�
   } finally {
     process.env.DEMO_MODE = savedDemoMode;
     c.db.close();
+  }
+});
+
+test("clearAllNonAdminData xóa toàn bộ người dùng thường, tin phòng và pass đồ nhưng giữ quản trị viên trên SQLite và Turso", async () => {
+  const client = createClient({ url: ":memory:" });
+  const savedDemoMode = process.env.DEMO_MODE;
+  process.env.DEMO_MODE = "1";
+  try {
+    await initializeCloudSchema(client);
+    await client.execute(
+      "CREATE TABLE IF NOT EXISTS demo_users(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE)",
+    );
+    const db = batchedCloudQueries(client);
+    assert.equal(await createAdmin(db, "Admin Prod", "admin@roommate.test", "AdminPass12345"), true);
+    const seeded = await seedDemo(db);
+    assert.equal(seeded.ok, true);
+
+    const refused = await clearAllNonAdminData(db);
+    assert.equal(refused.ok, false);
+
+    // Thêm 1 user thường thủ công và 1 tin pass đồ gắn với admin để đảm bảo đều được dọn sạch
+    const adminRow = await db.get<{ id: string }>("SELECT id FROM users WHERE is_admin=1");
+    assert.ok(adminRow);
+    await db.write(async (tx) => {
+      await tx.run(
+        `INSERT INTO users(id,email,pw_hash,name,is_admin,created,referral_code,plan_start,plan_end)
+         VALUES('u-manual','manual@example.test','h','Manual Junk',0,1000,'MANUAL01',1000,2000)`,
+      );
+      await tx.run(
+        `INSERT INTO pass_items(id,user_id,title,category,condition,price,area,description,search_text,status,created,updated)
+         VALUES('p-admin-junk',?,'Bàn học rác','study','good',200000,'Hà Đông','Bàn học thử nghiệm','ban hoc rac ha dong','available',1000,1000)`,
+        adminRow.id,
+      );
+    });
+
+    const wiped = await clearAllNonAdminData(db, { force: true });
+    assert.equal(wiped.ok, true);
+    if (!wiped.ok) throw new Error("Wipe failed");
+    assert.equal(wiped.preservedAdmins, 1);
+    assert.equal(wiped.deletedUsers, 33);
+    assert.ok(wiped.deletedListings >= 12);
+    assert.ok(wiped.deletedPassItems >= 1);
+
+    assert.equal(await db.count("SELECT count(*) FROM users"), 1);
+    assert.equal(await db.count("SELECT count(*) FROM users WHERE is_admin=1"), 1);
+    assert.equal(await db.count("SELECT count(*) FROM profiles"), 1);
+    assert.equal(await db.count("SELECT count(*) FROM room_listings"), 0);
+    assert.equal(await db.count("SELECT count(*) FROM room_listing_specs"), 0);
+    assert.equal(await db.count("SELECT count(*) FROM pass_items"), 0);
+    assert.equal(await db.count("SELECT count(*) FROM pass_inquiries"), 0);
+    assert.equal(await db.count("SELECT count(*) FROM invites"), 0);
+    assert.equal(await db.count("SELECT count(*) FROM messages"), 0);
+    assert.equal(await db.count("SELECT count(*) FROM demo_users"), 0);
+  } finally {
+    process.env.DEMO_MODE = savedDemoMode;
+    client.close();
   }
 });

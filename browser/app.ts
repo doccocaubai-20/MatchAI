@@ -47,6 +47,28 @@ import {
   bindLandingBehaviors,
   cleanupLandingEffects,
 } from "./landing.js";
+import {
+  DISCOVER_BUDGET_PRESETS,
+  DISCOVER_QUICK_CHIPS,
+  LISTING_BUDGET_PRESETS,
+  LISTING_QUICK_CHIPS,
+  PASS_BUDGET_PRESETS,
+  PASS_QUICK_CHIPS,
+  formatCompactPriceVnd,
+  nearestUniversityForListing,
+} from "./hanoi-places.js";
+import {
+  destroyListingsMap,
+  mountListingsMap,
+  renderDetailCostExtras,
+  renderInteractivePhotoGallery,
+  renderListingsMapSection,
+  renderNearbyPassStrip,
+  renderQuickFinderModal,
+  resetQuickFinder,
+  uxState,
+  type QuickFinderGoal,
+} from "./ux-enhancements.js";
 
 type PublicView = "landing" | "auth" | "privacy";
 type AuthMode = "login" | "register" | "forgot" | "reset";
@@ -683,6 +705,7 @@ function publicBanner() {
   return "";
 }
 function mobileNavigation() {
+  const unread = (S.activity?.incoming ?? 0) + (S.activity?.unread ?? 0) + (S.activity?.meetings ?? 0);
   const tabs = [
     ["home", icons.home, "Tổng quan"],
     ["discover", icons.discover, "Tìm bạn"],
@@ -697,7 +720,17 @@ function mobileNavigation() {
     : S.page === "pass-detail" || S.page === "my-pass" ? "pass-market"
     : S.page;
   return `<nav class="mobile-navigation" aria-label="Điều hướng chính">${tabs.map(([page, icon, label]) =>
-    `<button type="button" data-page="${page}" ${current === page ? 'aria-current="page"' : ""}><span aria-hidden="true">${icon}</span>${label}</button>`).join("")}</nav>`;
+    `<button type="button" data-page="${page}" ${current === page ? 'aria-current="page"' : ""}><span class="mobile-nav-ico" aria-hidden="true">${icon}${page === "inbox" && unread > 0 ? '<span class="mobile-nav-dot"></span>' : ""}</span><span>${label}</span></button>`).join("")}</nav>`;
+}
+function publicMobileNavigation() {
+  const activeListings = S.page === "listings" || S.page === "listing-detail";
+  const activePass = S.page === "pass-market" || S.page === "pass-detail";
+  return `<nav class="mobile-navigation is-public-4" aria-label="Điều hướng nhanh">
+    <button type="button" data-action="go-landing"><span class="mobile-nav-ico" aria-hidden="true">${icons.home}</span><span>Trang chủ</span></button>
+    <button type="button" data-page="listings" ${activeListings ? 'aria-current="page"' : ""}><span class="mobile-nav-ico" aria-hidden="true">${svg(svgPaths.listings)}</span><span>Tìm trọ</span></button>
+    <button type="button" data-page="pass-market" ${activePass ? 'aria-current="page"' : ""}><span class="mobile-nav-ico" aria-hidden="true">${svg(svgPaths.passBag)}</span><span>Chợ Pass</span></button>
+    <button type="button" data-action="listing-auth"><span class="mobile-nav-ico" aria-hidden="true">${icons.profile}</span><span>Đăng nhập</span></button>
+  </nav>`;
 }
 function authRightContent() {
   if (S.loginMode === "forgot") {
@@ -1119,7 +1152,7 @@ function publicListingsShell(content: string) {
       <a href="/?register=1" data-action="go-register" class="btn btn-primary btn-sm" style="text-decoration:none">Tạo hồ sơ</a>
       ${button("listing-auth", "Đăng nhập", "btn btn-outline btn-sm")}
     </nav>
-    </header>${content}${foot()}</main>`;
+    </header>${content}${foot()}</main>${publicMobileNavigation()}`;
 }
 
 function smartSearchBarHtml(scope: "discover" | "listings" | "pass", placeholder: string) {
@@ -1171,47 +1204,93 @@ function listingsPage() {
     ["full-room", "Thuê nguyên phòng"],
     ["sublease", "Sang nhượng phòng"],
   ];
+  const activeFilterCount = [filters.q, filters.kind, filters.max_price, filters.listing_type].filter(Boolean).length;
+  const sheetOpen = uxState.filterSheetOpen === "listings";
   return `${hdr("TÌM TRỌ VÀ Ở GHÉP", "Phòng trọ, ở ghép và sang nhượng", "Rõ tiền phòng, cọc, điện nước và danh sách mục cần hỏi trước khi xem.",
-      `<div class="connection-actions"><a class="btn btn-outline btn-sm" href="#contract-scan" data-page="contract-scan">Soi hợp đồng thuê trọ</a>${button("manage-listing", "Đăng tin phòng")}</div>`)}
+      `<div class="connection-actions"><button type="button" class="btn btn-outline btn-sm" data-action="ux-open-qf" data-value="listings">Gợi ý 1 phút</button><a class="btn btn-outline btn-sm" href="#contract-scan" data-page="contract-scan">Soi hợp đồng thuê trọ</a>${button("manage-listing", "Đăng tin phòng")}</div>`)}
     ${smartSearchBarHtml("listings", "Gõ tự nhiên: ví dụ “phòng khép kín Mỗ Lao dưới 2tr5, có điều hòa” hoặc “sang nhượng Triều Khúc”...")}
-    <div class="listing-type-tabs" role="tablist" aria-label="Phân loại tin phòng">
-      ${typeTabs
-        .map(
-          ([val, label]) =>
-            `<button type="button" class="btn ${filters.listing_type === val ? "btn-primary" : "btn-outline"} btn-sm" data-action="filter-listing-type" data-status="${val}">${label}</button>`,
-        )
-        .join("")}
+    <div class="ux-chip-strip" role="group" aria-label="Lọc nhanh theo trường và nhu cầu">
+      ${LISTING_QUICK_CHIPS.map((ch, idx) => {
+        const active =
+          (ch.query && filters.q.toLowerCase() === ch.query.toLowerCase()) ||
+          (ch.maxPrice && filters.max_price === ch.maxPrice);
+        return `<button type="button" class="ux-chip-btn ${active ? "is-active" : ""}" data-action="ux-listing-chip" data-id="${idx}">${esc(ch.label)}</button>`;
+      }).join("")}
     </div>
-    <form id="listing-filters" class="panel filter-bar-panel listing-filters">
-      <label class="field"><span>Tìm theo tiêu đề hoặc khu vực</span><input type="search" name="q" value="${esc(filters.q)}" maxlength="100" placeholder="Ví dụ: Mỗ Lao, gần PTIT, Cầu Giấy"></label>
-      <label class="field"><span>Trạng thái phòng</span><select name="kind"><option value="">Tất cả</option>
-      ${Object.entries(listingKinds).map(([key, label]) => `<option value="${key}" ${filters.kind === key ? "selected" : ""}>${label}</option>`).join("")}</select></label>
-      <label class="field"><span>Tối đa (đ/tháng)</span><input type="number" min="0" max="30000000" name="max_price" value="${esc(filters.max_price)}" placeholder="Không giới hạn"></label>
-      <button class="btn btn-primary" type="submit">${svg(svgPaths.search, 16)} Lọc tin</button>
-    </form>
+    <div class="ux-toolbar-row">
+      <div class="listing-type-tabs" role="tablist" aria-label="Phân loại tin phòng">
+        ${typeTabs
+          .map(
+            ([val, label]) =>
+              `<button type="button" class="btn ${filters.listing_type === val ? "btn-primary" : "btn-outline"} btn-sm" data-action="filter-listing-type" data-status="${val}">${label}</button>`,
+          )
+          .join("")}
+      </div>
+      <div class="ux-toolbar-actions">
+        <button type="button" class="btn btn-outline btn-sm ux-mobile-filter-btn" data-action="ux-open-sheet" data-id="listings">${svg(svgPaths.filter, 14)} Bộ lọc${activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
+        <div class="ux-view-toggle" role="group" aria-label="Chế độ hiển thị">
+          <button type="button" class="ux-view-btn ${uxState.listingsViewMode === "list" ? "is-active" : ""}" data-action="ux-listing-view" data-value="list">Danh sách</button>
+          <button type="button" class="ux-view-btn ${uxState.listingsViewMode === "map" ? "is-active" : ""}" data-action="ux-listing-view" data-value="map">Bản đồ</button>
+        </div>
+      </div>
+    </div>
+    ${sheetOpen ? `<div class="ux-sheet-scrim" data-action="ux-close-sheet"></div>` : ""}
+    <div class="ux-filter-sheet ${sheetOpen ? "is-open" : ""}">
+      <div class="ux-sheet-head">
+        <strong>Bộ lọc phòng trọ</strong>
+        <button type="button" class="ux-icon-close" data-action="ux-close-sheet" aria-label="Đóng bộ lọc">×</button>
+      </div>
+      <form id="listing-filters" class="panel filter-bar-panel listing-filters-wrap">
+        <div class="listing-filters">
+          <label class="field"><span>Tìm theo trường, phường cũ/mới hoặc từ khóa</span><input type="search" name="q" value="${esc(filters.q)}" maxlength="100" placeholder="Ví dụ: Mỗ Lao, Đại Mỗ, PTIT, Triều Khúc"></label>
+          <label class="field"><span>Trạng thái phòng</span><select name="kind"><option value="">Tất cả</option>
+          ${Object.entries(listingKinds).map(([key, label]) => `<option value="${key}" ${filters.kind === key ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+          <label class="field"><span>Tối đa (đ/tháng)</span><input type="number" min="0" max="30000000" step="100000" name="max_price" value="${esc(filters.max_price)}" placeholder="Không giới hạn"></label>
+          <button class="btn btn-primary" type="submit">${svg(svgPaths.search, 16)} Áp dụng lọc</button>
+        </div>
+        <div class="ux-budget-pills" role="group" aria-label="Mốc ngân sách nhanh">
+          <span class="ux-budget-label">Mốc giá:</span>
+          ${LISTING_BUDGET_PRESETS.map(
+            (b) => `<button type="button" class="ux-budget-pill ${filters.max_price === b.value ? "is-active" : ""}" data-action="ux-listing-budget" data-value="${esc(b.value)}">${esc(b.label)}</button>`,
+          ).join("")}
+        </div>
+      </form>
+    </div>
     ${S.listingError ? dataEmpty(svg(svgPaths.alert, 24), "Chưa tải được tin", esc(S.listingError), button("reload-listings", "Thử lại", "btn btn-outline"))
       : S.listingLoading || !results ? skeletonCards(4)
+      : uxState.listingsViewMode === "map" ? renderListingsMapSection(results.listings, listingLink)
       : results.listings.length ? `<div class="card-grid listing-grid">${results.listings.map((item) => {
         const lt = item.specs?.listing_type ?? "roommate";
         const missingCount = item.missing_to_ask?.length ?? 0;
         const est = item.estimated_monthly_total ?? item.price;
-        return `<article class="panel listing-card">
-          ${item.photos?.[0] ? `<a href="${listingLink(item.id)}" data-action="view-listing" data-id="${esc(item.id)}" class="photo-cover" style="display:block"><img src="${esc(item.photos[0])}" alt="${esc(item.title)}" loading="lazy"></a>` : ""}
-          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-            <span class="chip ${lt === "sublease" ? "pending" : lt === "full-room" ? "accepted" : ""}">${listingTypeLabels[lt]}</span>
-            <span class="chip">${listingKinds[item.kind]}</span>
-            ${item.specs?.area_m2 ? `<span class="tiny-tag">${item.specs.area_m2} m²</span>` : ""}
+        const near = nearestUniversityForListing(item.id, item.area, item.title);
+        return `<article class="panel listing-card ux-listing-card">
+          <a href="${listingLink(item.id)}" data-action="view-listing" data-id="${esc(item.id)}" class="ux-card-thumb ${item.photos?.[0] ? "" : "is-placeholder"}">
+            ${item.photos?.[0]
+              ? `<img src="${esc(item.photos[0])}" alt="${esc(item.title)}" loading="lazy">`
+              : `<span class="ux-thumb-fallback" aria-hidden="true">${svg(svgPaths.home, 24)}</span>`}
+            <span class="ux-thumb-status ${item.kind === "has-room" ? "is-open" : ""}">${listingKinds[item.kind]}</span>
+          </a>
+          <div class="ux-card-body">
+            <div class="ux-card-badges">
+              <span class="chip ${lt === "sublease" ? "pending" : lt === "full-room" ? "accepted" : ""}">${listingTypeLabels[lt]}</span>
+              ${item.specs?.area_m2 ? `<span class="tiny-tag">${item.specs.area_m2} m²</span>` : ""}
+              <span class="ux-dist-tag">${esc(near.label)}</span>
+            </div>
+            <h2><a href="${listingLink(item.id)}" data-action="view-listing" data-id="${esc(item.id)}">${esc(item.title)}</a></h2>
+            <div class="ux-card-price-row">
+              <strong class="ux-card-price">${formatCompactPriceVnd(est)}<span>/tháng</span></strong>
+              <span class="ux-card-area">${esc(item.area)} · Vào ${esc(listingDate(item.move_in))}</span>
+            </div>
+            ${listingFacts(item)}
+            <div class="ux-card-foot">
+              ${missingCount ? `<span class="chip tag-warning">Còn ${missingCount} mục cần hỏi</span>` : `<span class="chip accepted">Đủ thông tin phí</span>`}
+              <a class="btn btn-outline btn-sm" href="${listingLink(item.id)}" data-action="view-listing" data-id="${esc(item.id)}">Xem chi tiết</a>
+            </div>
           </div>
-          <h2><a href="${listingLink(item.id)}" data-action="view-listing" data-id="${esc(item.id)}">${esc(item.title)}</a></h2>
-          ${listingFacts(item)}
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;font-size:12.5px">
-            <span class="muted">Dự kiến gồm phí: <b style="color:var(--forest)">${money(est)}/tháng</b></span>
-            ${missingCount ? `<span class="chip tag-warning">Còn ${missingCount} mục cần hỏi</span>` : `<span class="chip accepted">Đủ thông tin phí</span>`}
-          </div>
-          <a class="btn btn-outline btn-sm" href="${listingLink(item.id)}" data-action="view-listing" data-id="${esc(item.id)}">Xem chi tiết</a>
         </article>`;
       }).join("")}</div>` : dataEmpty(svg(svgPaths.home, 24), "Chưa có tin phù hợp", "Thử chọn phân loại khác hoặc nới mức giá tối đa.")}
-    ${results && !S.listingLoading && !S.listingError && (filters.offset || results.has_more) ? `<div class="connection-actions listing-pagination">
+    ${results && !S.listingLoading && !S.listingError && uxState.listingsViewMode === "list" && (filters.offset || results.has_more) ? `<div class="connection-actions listing-pagination">
       ${filters.offset ? button("listing-page", "← Trang trước", "btn btn-outline", 'data-id="-1"') : ""}
       ${results.has_more ? button("listing-page", "Trang tiếp →", "btn btn-outline", 'data-id="1"') : ""}</div>` : ""}`;
 }
@@ -1259,14 +1338,15 @@ function listingDetailPage() {
 
   return `${hdr(`${listingTypeLabels[lt]} · ${listingKinds[item.kind]}`, esc(item.title), "Đăng bởi " + esc(cleanPersonName(item.author)), back)}
     ${warningBanner}
-    <section class="panel listing-detail-panel">${photoGalleryHtml(item.photos, false)}${listingFacts(item)}${specsSection}<h2>Mô tả chi tiết</h2>
+    <section class="panel listing-detail-panel">${renderInteractivePhotoGallery(item.photos, item.title)}${renderDetailCostExtras(item, money)}${listingFacts(item)}${specsSection}<h2>Mô tả chi tiết</h2>
       <p class="listing-description">${esc(item.description)}</p>
       <p class="fsmall muted">Cập nhật ${date(item.updated)}</p>
       <div class="connection-actions">${button("share-listing", "Sao chép link", "btn btn-outline")}
       ${own ? button("manage-listing", "Sửa tin") : S.me
         ? button("invite-listing", S.me.profile.profile_complete ? "Gửi lời mời kết nối" : "Hoàn tất hồ sơ để kết nối")
         : button("listing-auth", "Đăng nhập để kết nối")}
-      ${S.me && !own ? button("report-listing", "Báo cáo tin", "btn btn-outline btn-sm") : ""}</div></section>`;
+      ${S.me && !own ? button("report-listing", "Báo cáo tin", "btn btn-outline btn-sm") : ""}</div></section>
+    ${renderNearbyPassStrip(uxState.nearbyPassItems, item.area, money, passItemLink)}`;
 }
 
 function myListingPage() {
@@ -1351,25 +1431,53 @@ function myListingPage() {
 function passMarketPage() {
   const f = S.passFilters;
   const results = S.passResults;
+  const activeFilterCount = [f.q, f.category, f.condition, f.max_price, f.free_only ? "1" : ""].filter(Boolean).length;
+  const sheetOpen = uxState.filterSheetOpen === "pass";
   return `${hdr("CHỢ PASS ĐỒ SINH VIÊN", "Pass lại và tìm đồ phòng trọ gần bạn", "Bàn học, quạt, tủ lạnh mini, bếp từ hay đồ tặng 0đ quanh khu bạn ở — xem trực tiếp, không cọc mù.",
-      button("manage-pass", S.me ? "Đăng đồ pass / Tin của tôi" : "Đăng đồ pass"))}
+      `<div class="connection-actions"><button type="button" class="btn btn-outline btn-sm" data-action="ux-open-qf" data-value="pass">Gợi ý 1 phút</button>${button("manage-pass", S.me ? "Đăng đồ pass / Tin của tôi" : "Đăng đồ pass")}</div>`)}
     ${smartSearchBarHtml("pass", "Gõ tự nhiên: ví dụ “tủ lạnh mini dưới 2tr Hà Đông”, “bàn học gỗ”, “đồ tặng miễn phí”...")}
-    <form id="pass-filters" class="panel filter-bar-panel">
-      <div class="pass-filters">
-        <label class="field"><span>Tìm món đồ hoặc khu vực</span><input type="search" name="q" value="${esc(f.q)}" maxlength="100" placeholder="Ví dụ: tủ lạnh, bàn học, Mỗ Lao"></label>
-        <label class="field"><span>Danh mục</span><select name="category"><option value="">Tất cả danh mục</option>
-          ${Object.entries(passCategoryLabels).map(([k, v]) => `<option value="${k}" ${f.category === k ? "selected" : ""}>${esc(v)}</option>`).join("")}
-        </select></label>
-        <label class="field"><span>Tình trạng</span><select name="condition"><option value="">Mọi tình trạng</option>
-          ${Object.entries(passConditionLabels).map(([k, v]) => `<option value="${k}" ${f.condition === k ? "selected" : ""}>${esc(v)}</option>`).join("")}
-        </select></label>
-        <label class="field"><span>Giá tối đa (đồng)</span><input type="number" name="max_price" min="0" max="30000000" step="50000" value="${esc(f.max_price)}" placeholder="Không giới hạn"></label>
-        <button class="btn btn-primary" type="submit">${svg(svgPaths.search, 16)} Tìm đồ</button>
+    <div class="ux-chip-strip" role="group" aria-label="Lọc nhanh đồ pass">
+      ${PASS_QUICK_CHIPS.map((ch, idx) => {
+        const active =
+          (ch.freeOnly && f.free_only) ||
+          (ch.maxPrice && f.max_price === ch.maxPrice) ||
+          (ch.category && f.category === ch.category) ||
+          (ch.query && f.q.toLowerCase() === ch.query.toLowerCase());
+        return `<button type="button" class="ux-chip-btn ${active ? "is-active" : ""}" data-action="ux-pass-chip" data-id="${idx}">${esc(ch.label)}</button>`;
+      }).join("")}
+    </div>
+    <div class="ux-mobile-filter-bar">
+      <button type="button" class="btn btn-outline btn-sm" data-action="ux-open-sheet" data-id="pass">${svg(svgPaths.filter, 14)} Bộ lọc chi tiết${activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
+    </div>
+    ${sheetOpen ? `<div class="ux-sheet-scrim" data-action="ux-close-sheet"></div>` : ""}
+    <div class="ux-filter-sheet ${sheetOpen ? "is-open" : ""}">
+      <div class="ux-sheet-head">
+        <strong>Bộ lọc Chợ Pass đồ</strong>
+        <button type="button" class="ux-icon-close" data-action="ux-close-sheet" aria-label="Đóng bộ lọc">×</button>
       </div>
-      <div class="filter-toggle-row" style="margin-top:10px">
-        <label class="filter-check"><input type="checkbox" name="free_only" ${f.free_only ? "checked" : ""}><span>Chỉ xem đồ tặng miễn phí (0đ)</span></label>
-      </div>
-    </form>
+      <form id="pass-filters" class="panel filter-bar-panel">
+        <div class="pass-filters">
+          <label class="field"><span>Tìm món đồ hoặc khu vực</span><input type="search" name="q" value="${esc(f.q)}" maxlength="100" placeholder="Ví dụ: tủ lạnh, bàn học, Mỗ Lao"></label>
+          <label class="field"><span>Danh mục</span><select name="category"><option value="">Tất cả danh mục</option>
+            ${Object.entries(passCategoryLabels).map(([k, v]) => `<option value="${k}" ${f.category === k ? "selected" : ""}>${esc(v)}</option>`).join("")}
+          </select></label>
+          <label class="field"><span>Tình trạng</span><select name="condition"><option value="">Mọi tình trạng</option>
+            ${Object.entries(passConditionLabels).map(([k, v]) => `<option value="${k}" ${f.condition === k ? "selected" : ""}>${esc(v)}</option>`).join("")}
+          </select></label>
+          <label class="field"><span>Giá tối đa (đồng)</span><input type="number" name="max_price" min="0" max="30000000" step="50000" value="${esc(f.max_price)}" placeholder="Không giới hạn"></label>
+          <button class="btn btn-primary" type="submit">${svg(svgPaths.search, 16)} Tìm đồ</button>
+        </div>
+        <div class="ux-budget-pills" role="group" aria-label="Mốc giá đồ pass">
+          <span class="ux-budget-label">Mốc giá:</span>
+          ${PASS_BUDGET_PRESETS.map(
+            (b) => `<button type="button" class="ux-budget-pill ${f.max_price === b.value && !f.free_only ? "is-active" : ""}" data-action="ux-pass-budget" data-value="${esc(b.value)}">${esc(b.label)}</button>`,
+          ).join("")}
+        </div>
+        <div class="filter-toggle-row" style="margin-top:10px">
+          <label class="filter-check"><input type="checkbox" name="free_only" ${f.free_only ? "checked" : ""}><span>Chỉ xem đồ tặng miễn phí (0đ)</span></label>
+        </div>
+      </form>
+    </div>
     ${S.passError ? dataEmpty(svg(svgPaths.alert, 24), "Chưa tải được danh sách đồ pass", esc(S.passError), button("reload-pass", "Thử lại", "btn btn-outline"))
       : S.passLoading || !results ? skeletonCards(4)
       : results.items.length ? `<div class="pass-grid">${results.items.map((item) => {
@@ -1377,26 +1485,32 @@ function passMarketPage() {
         const discountPct = !isFree && item.original_price && item.original_price > item.price
           ? Math.round((1 - item.price / item.original_price) * 100)
           : 0;
-        return `<article class="pass-card">
-          ${item.photos?.[0] ? `<a href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}" class="photo-cover" style="display:block;margin-bottom:4px"><img src="${esc(item.photos[0])}" alt="${esc(item.title)}" loading="lazy"></a>` : ""}
-          <div class="pass-card-top">
-            <span class="chip">${esc(passCategoryLabels[item.category])}</span>
-            <span class="chip ${item.status === "reserved" ? "pending" : isFree ? "accepted" : ""}">${item.status === "reserved" ? "Đang giữ gạch" : esc(passConditionLabels[item.condition])}</span>
-          </div>
-          <h3><a href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}">${esc(item.title)}</a></h3>
-          <div class="pass-price-row">
-            <span class="pass-price-main ${isFree ? "is-free" : ""}">${isFree ? "Tặng miễn phí" : money(item.price)}</span>
-            ${item.original_price && !isFree ? `<span class="pass-price-orig">Mua mới ${money(item.original_price)}</span>` : ""}
-            ${discountPct >= 15 ? `<span class="chip accepted">Tiết kiệm ${discountPct}%</span>` : ""}
-          </div>
-          <div class="pass-meta-line">
-            <span>Khu vực: <b>${esc(item.area)}</b></span>
-            <span>Đăng bởi: <b>${esc(cleanPersonName(item.author))}</b>${item.author_verified ? ` <span class="verified-tick" title="Đã xác minh sinh viên">${svg(svgPaths.checkCircle, 13)}</span>` : ""}</span>
-          </div>
-          <p class="pass-desc-snippet">${esc(item.description)}</p>
-          <div class="pass-card-foot">
-            <span class="fsmall muted">${ago(item.updated)}</span>
-            <a class="btn btn-outline btn-sm" href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}">Xem và hỏi mua</a>
+        return `<article class="pass-card ux-pass-card">
+          <a href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}" class="ux-card-thumb ${item.photos?.[0] ? "" : "is-placeholder"}">
+            ${item.photos?.[0]
+              ? `<img src="${esc(item.photos[0])}" alt="${esc(item.title)}" loading="lazy">`
+              : `<span class="ux-thumb-fallback" aria-hidden="true">${svg(svgPaths.passBag, 24)}</span>`}
+            <span class="ux-thumb-status ${item.status === "reserved" ? "is-warn" : isFree ? "is-open" : ""}">${item.status === "reserved" ? "Giữ gạch" : isFree ? "Tặng 0đ" : esc(passConditionLabels[item.condition])}</span>
+          </a>
+          <div class="ux-card-body">
+            <div class="pass-card-top">
+              <span class="chip">${esc(passCategoryLabels[item.category])}</span>
+              ${discountPct >= 15 ? `<span class="chip accepted">Giảm ${discountPct}%</span>` : ""}
+            </div>
+            <h3><a href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}">${esc(item.title)}</a></h3>
+            <div class="pass-price-row">
+              <span class="pass-price-main ${isFree ? "is-free" : ""}">${isFree ? "Tặng miễn phí" : formatCompactPriceVnd(item.price)}</span>
+              ${item.original_price && !isFree ? `<span class="pass-price-orig">Mua mới ${formatCompactPriceVnd(item.original_price)}</span>` : ""}
+            </div>
+            <div class="pass-meta-line">
+              <span><b>${esc(item.area)}</b></span>
+              <span>${esc(cleanPersonName(item.author))}${item.author_verified ? ` <span class="verified-tick" title="Đã xác minh sinh viên">${svg(svgPaths.checkCircle, 13)}</span>` : ""}</span>
+            </div>
+            <p class="pass-desc-snippet">${esc(item.description)}</p>
+            <div class="pass-card-foot">
+              <span class="fsmall muted">${ago(item.updated)}</span>
+              <a class="btn btn-outline btn-sm" href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}">Xem và hỏi mua</a>
+            </div>
           </div>
         </article>`;
       }).join("")}</div>` : dataEmpty(svg(svgPaths.passBag, 26), "Chưa có món đồ phù hợp", "Thử bỏ bớt bộ lọc hoặc đăng món đồ bạn muốn pass lại.", button("manage-pass", "Đăng đồ pass"))}
@@ -1998,9 +2112,37 @@ function discoverPage() {
   let d = S.discover;
   if (!S.me.profile.profile_complete)
     return `${hdr("KHÁM PHÁ", "Tìm người ở ghép", "Hoàn thành hồ sơ để bắt đầu.")}<div style="margin-top:20px">${dataEmpty(svg(svgPaths.profile, 24), "Cần thiết lập hồ sơ", "Tạo hồ sơ thói quen và ngân sách trước khi tìm người phù hợp.", button("go-profile", "Hoàn thiện hồ sơ"))}</div>`;
-  return `${hdr("KHÁM PHÁ", "Tìm bạn ở ghép hợp nhịp", "Gợi ý những bạn đang tìm phòng trong 72 giờ qua phù hợp với lịch sinh hoạt của bạn.", button("go-saved", `${svg(svgPaths.bookmark, 15)} Hồ sơ đã lưu`, "btn btn-outline"))}
+  const activeFilterCount = [S.area, S.search, S.hometownFilter, S.maxBudget ? String(S.maxBudget) : "", S.verifiedOnly ? "1" : ""].filter(Boolean).length;
+  const sheetOpen = uxState.filterSheetOpen === "discover";
+  return `${hdr("KHÁM PHÁ", "Tìm bạn ở ghép hợp nhịp", "Gợi ý những bạn đang tìm phòng trong 72 giờ qua phù hợp với lịch sinh hoạt của bạn.", `<div class="connection-actions"><button type="button" class="btn btn-outline btn-sm" data-action="ux-open-qf" data-value="discover">Gợi ý 1 phút</button>${button("go-saved", `${svg(svgPaths.bookmark, 15)} Hồ sơ đã lưu`, "btn btn-outline")}</div>`)}
     ${smartSearchBarHtml("discover", "Gõ tự nhiên: ví dụ “Hà Đông dưới 2tr5 đã xác minh” hoặc “PTIT Cầu Giấy”...")}
-    <div class="panel filter-bar-panel"><form id="filter-form"><div class="filter-grid"><div class="field"><label>Khu vực</label><select name="area"><option value="">Tất cả khu vực</option>${["Hà Đông", "Thanh Xuân", "Cầu Giấy"].map((x) => `<option value="${x}" ${S.area === x ? "selected" : ""}>${x}</option>`).join("")}</select></div><div class="field"><label>Ngân sách tối đa (nghìn đồng)</label><input type="number" name="max_budget" min="300" max="30000" step="100" placeholder="Không giới hạn" value="${S.maxBudget || ""}"></div><div class="field"><label>Trường / tên / từ khóa</label><input type="search" name="q" placeholder="Ví dụ: PTIT" value="${esc(S.search)}"></div><label class="field"><span>Quê quán</span>${hometownSelect(S.hometownFilter, "Tất cả quê quán")}</label><div class="field"><label for="discover-sort">Sắp xếp</label><select id="discover-sort" name="sort"><option value="match">Phù hợp nhất</option><option value="newest" ${S.discoverSort === "newest" ? "selected" : ""}>Cập nhật gần đây</option></select></div><div class="field"><button type="submit" class="btn btn-primary" style="width:100%">${svg(svgPaths.filter, 16)} Lọc</button></div></div><div class="filter-toggle-row"><label class="filter-check"><input type="checkbox" name="show_other" ${S.showOther ? "checked" : ""}><span>Hiện cả hồ sơ chưa khớp hết điều kiện</span></label><label class="filter-check"><input type="checkbox" name="verified" ${S.verifiedOnly ? "checked" : ""}><span>Chỉ hiện sinh viên đã xác minh</span></label></div></form></div>
+    <div class="ux-chip-strip" role="group" aria-label="Lọc nhanh bạn ở ghép">
+      ${DISCOVER_QUICK_CHIPS.map((ch, idx) => {
+        const active =
+          (ch.area && S.area === ch.area) ||
+          (ch.query && S.search.toLowerCase() === ch.query.toLowerCase()) ||
+          (ch.maxPrice && String(S.maxBudget || "") === ch.maxPrice);
+        return `<button type="button" class="ux-chip-btn ${active ? "is-active" : ""}" data-action="ux-discover-chip" data-id="${idx}">${esc(ch.label)}</button>`;
+      }).join("")}
+    </div>
+    <div class="ux-mobile-filter-bar">
+      <button type="button" class="btn btn-outline btn-sm" data-action="ux-open-sheet" data-id="discover">${svg(svgPaths.filter, 14)} Bộ lọc hồ sơ${activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
+    </div>
+    ${sheetOpen ? `<div class="ux-sheet-scrim" data-action="ux-close-sheet"></div>` : ""}
+    <div class="ux-filter-sheet ${sheetOpen ? "is-open" : ""}">
+      <div class="ux-sheet-head">
+        <strong>Bộ lọc bạn ở ghép</strong>
+        <button type="button" class="ux-icon-close" data-action="ux-close-sheet" aria-label="Đóng bộ lọc">×</button>
+      </div>
+      <div class="panel filter-bar-panel"><form id="filter-form"><div class="filter-grid"><div class="field"><label>Khu vực</label><select name="area"><option value="">Tất cả khu vực</option>${["Hà Đông", "Thanh Xuân", "Cầu Giấy"].map((x) => `<option value="${x}" ${S.area === x ? "selected" : ""}>${x}</option>`).join("")}</select></div><div class="field"><label>Ngân sách tối đa (nghìn đồng)</label><input type="number" name="max_budget" min="300" max="30000" step="100" placeholder="Không giới hạn" value="${S.maxBudget || ""}"></div><div class="field"><label>Trường / tên / từ khóa</label><input type="search" name="q" placeholder="Ví dụ: PTIT" value="${esc(S.search)}"></div><label class="field"><span>Quê quán</span>${hometownSelect(S.hometownFilter, "Tất cả quê quán")}</label><div class="field"><label for="discover-sort">Sắp xếp</label><select id="discover-sort" name="sort"><option value="match">Phù hợp nhất</option><option value="newest" ${S.discoverSort === "newest" ? "selected" : ""}>Cập nhật gần đây</option></select></div><div class="field"><button type="submit" class="btn btn-primary" style="width:100%">${svg(svgPaths.filter, 16)} Lọc</button></div></div>
+      <div class="ux-budget-pills" role="group" aria-label="Mốc ngân sách tìm bạn">
+        <span class="ux-budget-label">Mốc ngân sách:</span>
+        ${DISCOVER_BUDGET_PRESETS.map(
+          (b) => `<button type="button" class="ux-budget-pill ${S.maxBudget === b.value ? "is-active" : ""}" data-action="ux-discover-budget" data-value="${b.value}">${esc(b.label)}</button>`,
+        ).join("")}
+      </div>
+      <div class="filter-toggle-row"><label class="filter-check"><input type="checkbox" name="show_other" ${S.showOther ? "checked" : ""}><span>Hiện cả hồ sơ chưa khớp hết điều kiện</span></label><label class="filter-check"><input type="checkbox" name="verified" ${S.verifiedOnly ? "checked" : ""}><span>Chỉ hiện sinh viên đã xác minh</span></label></div></form></div>
+    </div>
     ${whatIfBarHtml(d?.what_if)}
     <div class="sectionline"><h2>Gợi ý cho bạn</h2><small class="muted">${d ? `${d.total} hồ sơ` : "Đang tải…"}</small></div>${comparisonBar()}${!d ? skeletonCards(4) : d.profiles.length ? `<div class="card-grid">${d.profiles.map(personCard).join("")}</div>` : discoverEmpty()}`;
 }
@@ -4685,24 +4827,30 @@ function publicLandingHandlers() {
       }
       void runSmartSearch(scope, query, true);
     },
+    onOpenQuickFinder: () => {
+      resetQuickFinder("listings");
+      render();
+    },
     onPrivacy: () => navigateToPublic("privacy"),
     onHome: () => navigateToPublic("landing"),
   };
 }
 
 function render() {
+  const qfModal = renderQuickFinderModal();
   if (
     (!S.me && !isPublicListingPage(S.page)) ||
     (S.publicView === "auth" && S.loginMode === "reset")
   ) {
+    destroyListingsMap();
     if (S.publicView === "auth") {
       cleanupLandingEffects();
-      root.innerHTML = auth();
+      root.innerHTML = auth() + qfModal;
     } else if (S.publicView === "privacy") {
-      root.innerHTML = renderPrivacyPage();
+      root.innerHTML = renderPrivacyPage() + qfModal;
       bindLandingBehaviors(root, publicLandingHandlers());
     } else {
-      root.innerHTML = renderLandingPage();
+      root.innerHTML = renderLandingPage() + qfModal;
       bindLandingBehaviors(root, publicLandingHandlers());
     }
     renderAssistant();
@@ -4780,10 +4928,15 @@ function render() {
     default:
       content = homePage();
   }
-  root.innerHTML = S.me ? chrome(content) : publicListingsShell(content);
+  root.innerHTML = (S.me ? chrome(content) : publicListingsShell(content)) + qfModal;
   if (S.page === "chat") {
     let scroll = $("#chat-area");
     if (scroll) scroll.scrollTop = scroll.scrollHeight;
+  }
+  if (S.page === "listings" && uxState.listingsViewMode === "map" && S.listingResults && !S.listingLoading && !S.listingError) {
+    void mountListingsMap(S.listingResults.listings, listingLink);
+  } else {
+    destroyListingsMap();
   }
   renderAssistant();
 }
@@ -4948,7 +5101,12 @@ async function loadListingPage(page: Page) {
   const current = () => request === listingRequest && page === S.page;
   S.listingLoading = true;
   S.listingError = "";
-  if (page === "listing-detail") S.listingDetail = null;
+  if (page === "listing-detail") {
+    S.listingDetail = null;
+    uxState.activeGalleryIndex = 0;
+    uxState.nearbyPassItems = [];
+    uxState.nearbyPassForId = "";
+  }
   render();
   try {
     if (page === "listings") {
@@ -4966,6 +5124,26 @@ async function loadListingPage(page: Page) {
       if (current()) {
         S.myListing = owner.listing;
         S.listingDetail = detail?.listing ?? null;
+        if (page === "listing-detail" && detail?.listing) {
+          const areaQuery = encodeURIComponent(detail.listing.area);
+          void api<ApiResponses["/pass-items"]>(`/pass-items?q=${areaQuery}`)
+            .then((passRes) => {
+              if (current() && passRes.items.length) {
+                uxState.nearbyPassItems = passRes.items.slice(0, 3);
+                uxState.nearbyPassForId = detail.listing.id;
+                render();
+                return null;
+              }
+              return api<ApiResponses["/pass-items"]>("/pass-items?offset=0").then((fallbackRes) => {
+                if (current() && fallbackRes.items.length) {
+                  uxState.nearbyPassItems = fallbackRes.items.slice(0, 3);
+                  uxState.nearbyPassForId = detail.listing.id;
+                  render();
+                }
+              });
+            })
+            .catch(() => {});
+        }
       }
     }
   } catch (error) {
@@ -5255,6 +5433,171 @@ async function perform(action: string, el: HTMLElement) {
         render();
         syncProfileProgressUi();
       }
+      return;
+    }
+    if (action === "ux-open-qf") {
+      const goal = (el.dataset.value as QuickFinderGoal) || "listings";
+      resetQuickFinder(goal);
+      render();
+      return;
+    }
+    if (action === "qf-close") {
+      uxState.quickFinder.open = false;
+      render();
+      return;
+    }
+    if (action === "qf-back") {
+      uxState.quickFinder.step = Math.max(0, uxState.quickFinder.step - 1) as 0 | 1 | 2 | 3;
+      render();
+      return;
+    }
+    if (action === "qf-pick-goal") {
+      const val = (el.dataset.value as QuickFinderGoal) || "listings";
+      uxState.quickFinder.goal = val;
+      uxState.quickFinder.budgetValue = "";
+      uxState.quickFinder.preference = "";
+      uxState.quickFinder.step = 1;
+      render();
+      return;
+    }
+    if (action === "qf-pick-hub") {
+      uxState.quickFinder.hubQuery = el.dataset.value || "";
+      uxState.quickFinder.hubArea = el.dataset.status || "";
+      uxState.quickFinder.step = 2;
+      render();
+      return;
+    }
+    if (action === "qf-pick-budget") {
+      uxState.quickFinder.budgetValue = el.dataset.value ?? "";
+      uxState.quickFinder.step = 3;
+      render();
+      return;
+    }
+    if (action === "qf-finish") {
+      const pref = el.dataset.value ?? "";
+      uxState.quickFinder.preference = pref;
+      uxState.quickFinder.open = false;
+      const qf = uxState.quickFinder;
+      if (qf.goal === "listings") {
+        S.listingFilters = {
+          kind: "",
+          listing_type: pref,
+          q: qf.hubQuery,
+          max_price: qf.budgetValue,
+          offset: 0,
+        };
+        uxState.listingsViewMode = "list";
+        return await navigate("listings");
+      }
+      if (qf.goal === "pass") {
+        const freeOnly = qf.budgetValue === "0";
+        S.passFilters = {
+          category: pref,
+          condition: "",
+          area: qf.hubArea,
+          q: qf.hubQuery,
+          max_price: freeOnly ? "" : qf.budgetValue,
+          free_only: freeOnly,
+          offset: 0,
+        };
+        return await navigate("pass-market");
+      }
+      S.area = qf.hubArea;
+      S.search = qf.hubQuery && qf.hubQuery !== qf.hubArea ? qf.hubQuery : "";
+      S.maxBudget = qf.budgetValue ? Math.round(Number(qf.budgetValue) / 1000) : 0;
+      S.verifiedOnly = pref === "verified";
+      S.discoverSort = pref === "newest" ? "newest" : "match";
+      if (!S.me) {
+        S.authNotice = "Tạo tài khoản hoặc đăng nhập để xem những bạn ở ghép hợp bộ lọc vừa chọn.";
+        return navigateToPublic("auth", "register");
+      }
+      if (!S.me.profile.profile_complete) return await navigate("setup");
+      return await navigate("discover");
+    }
+    if (action === "ux-open-sheet" && id) {
+      uxState.filterSheetOpen = id as "listings" | "pass" | "discover";
+      render();
+      return;
+    }
+    if (action === "ux-close-sheet") {
+      uxState.filterSheetOpen = null;
+      render();
+      return;
+    }
+    if (action === "ux-listing-view") {
+      const mode = el.dataset.value === "map" ? "map" : "list";
+      uxState.listingsViewMode = mode;
+      render();
+      return;
+    }
+    if (action === "ux-map-uni" && id) {
+      uxState.mapUniId = id;
+      render();
+      return;
+    }
+    if (action === "ux-map-radius") {
+      uxState.mapRadiusKm = el.dataset.value === "1.5" ? 1.5 : 3;
+      render();
+      return;
+    }
+    if (action === "ux-map-transit") {
+      uxState.mapShowTransit = !uxState.mapShowTransit;
+      render();
+      return;
+    }
+    if (action === "ux-gallery-pick" && id) {
+      uxState.activeGalleryIndex = Math.max(0, Number(id) || 0);
+      render();
+      return;
+    }
+    if (action === "ux-listing-chip" && id) {
+      const chip = LISTING_QUICK_CHIPS[Number(id)];
+      if (!chip) return;
+      if (chip.query !== undefined) {
+        const same = S.listingFilters.q.toLowerCase() === chip.query.toLowerCase();
+        S.listingFilters.q = same ? "" : chip.query;
+      }
+      if (chip.maxPrice !== undefined) {
+        S.listingFilters.max_price = S.listingFilters.max_price === chip.maxPrice ? "" : chip.maxPrice;
+      }
+      S.listingFilters.offset = 0;
+      return await loadListingPage("listings");
+    }
+    if (action === "ux-listing-budget") {
+      S.listingFilters.max_price = el.dataset.value ?? "";
+      S.listingFilters.offset = 0;
+      return await loadListingPage("listings");
+    }
+    if (action === "ux-pass-chip" && id) {
+      const chip = PASS_QUICK_CHIPS[Number(id)];
+      if (!chip) return;
+      if (chip.freeOnly) S.passFilters.free_only = !S.passFilters.free_only;
+      if (chip.maxPrice !== undefined) S.passFilters.max_price = S.passFilters.max_price === chip.maxPrice ? "" : chip.maxPrice;
+      if (chip.category !== undefined) S.passFilters.category = S.passFilters.category === chip.category ? "" : chip.category;
+      if (chip.query !== undefined) S.passFilters.q = S.passFilters.q.toLowerCase() === chip.query.toLowerCase() ? "" : chip.query;
+      S.passFilters.offset = 0;
+      return await loadPassPage("pass-market");
+    }
+    if (action === "ux-pass-budget") {
+      S.passFilters.max_price = el.dataset.value ?? "";
+      S.passFilters.free_only = false;
+      S.passFilters.offset = 0;
+      return await loadPassPage("pass-market");
+    }
+    if (action === "ux-discover-chip" && id) {
+      const chip = DISCOVER_QUICK_CHIPS[Number(id)];
+      if (!chip) return;
+      if (chip.area !== undefined) S.area = S.area === chip.area ? "" : chip.area;
+      if (chip.query !== undefined) S.search = S.search.toLowerCase() === chip.query.toLowerCase() ? "" : chip.query;
+      if (chip.maxPrice !== undefined) S.maxBudget = S.maxBudget === Number(chip.maxPrice) ? 0 : Number(chip.maxPrice);
+      await loadDiscover();
+      render();
+      return;
+    }
+    if (action === "ux-discover-budget") {
+      S.maxBudget = Number(el.dataset.value || 0);
+      await loadDiscover();
+      render();
       return;
     }
     if (action === "filter-listing-type") {
@@ -6674,6 +7017,7 @@ async function submit(form: HTMLFormElement) {
   const f = form.id;
   try {
     if (f === "listing-filters") {
+      uxState.filterSheetOpen = null;
       S.listingFilters = {
         ...S.listingFilters,
         kind: data.kind,
@@ -6684,6 +7028,7 @@ async function submit(form: HTMLFormElement) {
       return await loadListingPage("listings");
     }
     if (f === "pass-filters") {
+      uxState.filterSheetOpen = null;
       S.passFilters = {
         category: data.category || "",
         condition: data.condition || "",
@@ -7069,6 +7414,7 @@ async function submit(form: HTMLFormElement) {
       return;
     }
     if (f === "filter-form") {
+      uxState.filterSheetOpen = null;
       S.area = data.area;
       S.search = data.q || "";
       S.hometownFilter = data.hometown.trim();
@@ -7462,6 +7808,16 @@ document.addEventListener("input", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.isComposing) return;
+  if (uxState.quickFinder.open) {
+    uxState.quickFinder.open = false;
+    render();
+    return;
+  }
+  if (uxState.filterSheetOpen) {
+    uxState.filterSheetOpen = null;
+    render();
+    return;
+  }
   if (assistantState.isOpen && (!S.dialog || document.activeElement?.closest("#assistant-root"))) {
     e.preventDefault();
     setAssistantOpen(false);

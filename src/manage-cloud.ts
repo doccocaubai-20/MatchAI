@@ -4,17 +4,17 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cloudClient, initializeCloudSchema } from "./cloud-db.js";
-import { clearDemo, seedDemo } from "./demo-seed.js";
+import { clearAllNonAdminData, clearDemo, seedDemo } from "./demo-seed.js";
 import { promptAdmin } from "./manage.js";
 import { batchedCloudQueries } from "./queries.js";
 import { formatPairDemoSummary, pairDemoAccount, parsePairDemoArgs } from "./pair-demo.js";
 
 const USAGE =
-  "Cách dùng: npm run manage:cloud -- create-admin | stats | seed-demo --force | clear-demo --force | pair-demo <email> [--partner <email>] --force";
+  "Cách dùng: npm run manage:cloud -- create-admin | stats | seed-demo --force | clear-demo --force | clear-all-data --force | pair-demo <email> [--partner <email>] --force";
 
 async function main() {
   const [, , command, ...restArgs] = process.argv;
-  if (!["create-admin", "stats", "seed-demo", "clear-demo", "pair-demo"].includes(command))
+  if (!["create-admin", "stats", "seed-demo", "clear-demo", "clear-all-data", "pair-demo"].includes(command))
     throw new Error(USAGE);
 
   const client = cloudClient();
@@ -43,6 +43,19 @@ async function main() {
       const options = parsePairDemoArgs(restArgs);
       const result = await pairDemoAccount(db, options);
       console.log(formatPairDemoSummary(result));
+      return;
+    }
+
+    if (command === "clear-all-data") {
+      if (!force) {
+        console.log(
+          "Lệnh này xóa toàn bộ người dùng không phải quản trị, tin tìm trọ và tin pass đồ trên CSDL đích (chỉ giữ tài khoản quản trị). Thêm --force để xác nhận.",
+        );
+        process.exitCode = 1;
+        return;
+      }
+      const result = await clearAllNonAdminData(db, { force });
+      if (!result.ok) process.exitCode = 1;
       return;
     }
 

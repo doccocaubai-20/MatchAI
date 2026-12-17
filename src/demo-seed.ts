@@ -975,6 +975,108 @@ export type ClearDemoResult =
       reason: string;
     };
 
+export type ClearAllDataResult =
+  | {
+      ok: true;
+      deletedUsers: number;
+      deletedListings: number;
+      deletedPassItems: number;
+      preservedAdmins: number;
+    }
+  | {
+      ok: false;
+      reason: string;
+    };
+
+export async function clearAllNonAdminData(
+  c: Connection | Database,
+  options: { force?: boolean } = {},
+): Promise<ClearAllDataResult> {
+  if (!options.force) {
+    const msg =
+      "Từ chối: Lệnh clear-all-data xóa toàn bộ tài khoản không phải quản trị, tin tìm trọ và tin pass đồ. Hãy thêm cờ --force để xác nhận.";
+    console.log(msg);
+    return { ok: false, reason: "force_required" };
+  }
+
+  const db = "db" in c ? localQueries(c as Connection) : (c as Database);
+  await db.run(
+    "CREATE TABLE IF NOT EXISTS demo_users(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE);",
+  );
+  return db.write(async (tx) => {
+    const deletedUsers = await tx.count("SELECT count(*) FROM users WHERE is_admin=0");
+    const deletedListings = await tx.count("SELECT count(*) FROM room_listings");
+    const deletedPassItems = await tx.count("SELECT count(*) FROM pass_items");
+    const preservedAdmins = await tx.count("SELECT count(*) FROM users WHERE is_admin=1");
+
+    const wipeAllTables = [
+      "risk_flags",
+      "ai_events",
+      "ai_usage",
+      "google_auth_requests",
+      "events",
+      "assistant_searches",
+      "assistant_actions",
+      "email_tokens",
+      "pass_inquiries",
+      "pass_items",
+      "room_listing_specs",
+      "room_listing_invites",
+      "room_listings",
+      "media_photos",
+      "household_checkin_answers",
+      "household_checkins",
+      "household_join_codes",
+      "move_ins",
+      "expenses",
+      "agreements",
+      "households",
+      "agreement_signatures",
+      "agreement_docs",
+      "simulation_answers",
+      "simulations",
+      "invite_feedback",
+      "meetings",
+      "message_reads",
+      "messages",
+      "invites",
+      "support_replies",
+      "support_tickets",
+      "reports",
+      "blocks",
+      "saved_profiles",
+      "student_verifications",
+      "plan_requests",
+      "rewards",
+      "credit_ledger",
+      "demo_users",
+    ];
+    for (const table of wipeAllTables) {
+      await tx.run(`DELETE FROM ${table}`);
+    }
+
+    const adminSubquery = "(SELECT id FROM users WHERE is_admin=1)";
+    await tx.run(`DELETE FROM lifestyle_answers WHERE user_id NOT IN ${adminSubquery}`);
+    await tx.run(`DELETE FROM profile_hometowns WHERE user_id NOT IN ${adminSubquery}`);
+    await tx.run(`DELETE FROM google_accounts WHERE user_id NOT IN ${adminSubquery}`);
+    await tx.run(`DELETE FROM sessions WHERE user_id NOT IN ${adminSubquery}`);
+    await tx.run(`DELETE FROM profiles WHERE user_id NOT IN ${adminSubquery}`);
+    await tx.run("UPDATE users SET referrer_id=NULL WHERE referrer_id IS NOT NULL");
+    await tx.run("DELETE FROM users WHERE is_admin=0");
+
+    console.log(
+      `Đã xóa sạch dữ liệu rác: ${deletedUsers} tài khoản thường, ${deletedListings} tin phòng, ${deletedPassItems} tin pass đồ. Giữ nguyên ${preservedAdmins} tài khoản quản trị.`,
+    );
+    return {
+      ok: true,
+      deletedUsers,
+      deletedListings,
+      deletedPassItems,
+      preservedAdmins,
+    };
+  });
+}
+
 export async function clearDemo(
   c: Connection | Database,
   options: { force?: boolean } = {},

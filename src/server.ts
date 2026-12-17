@@ -47,6 +47,7 @@ import { evaluateListingRisk, riskRules, type ListingRiskEvaluation } from "./ri
 import { draftRoomListing } from "./assistant-listings.js";
 import { assistantHelpPage } from "./assistant-knowledge.js";
 import { catalogHometown, catalogSchool, schoolCampus } from "../browser/profile-catalog.js";
+import { expandHanoiSearchTerms } from "../browser/hanoi-places.js";
 import {
   processAssistantMessage,
   type AssistantContext,
@@ -2156,6 +2157,10 @@ export function createHttpApp(
       !listingType || ROOM_LISTING_TYPES.includes(listingType as RoomListingType),
       "Phân loại phòng chưa hợp lệ.",
     );
+    const searchTerms = query ? expandHanoiSearchTerms(query) : [];
+    const searchSql = searchTerms.length
+      ? `(${searchTerms.map(() => "instr(l.search_text,?)>0").join(" OR ")})`
+      : "1=1";
     const rows = await c.all<ListingRow>(
       `SELECT ${LISTING_FIELDS} FROM room_listings l
        JOIN users u ON u.id=l.user_id
@@ -2163,7 +2168,7 @@ export function createHttpApp(
        WHERE ${PUBLIC_LISTING} AND (?='' OR l.kind=?)
          AND (?='' OR COALESCE(s.listing_type,'roommate')=?)
          AND l.price<=?
-         AND (?='' OR instr(l.search_text,?)>0)
+         AND ${searchSql}
        ORDER BY l.updated DESC,l.id DESC LIMIT 25 OFFSET ?`,
       now() - LISTING_AGE,
       kind,
@@ -2171,8 +2176,7 @@ export function createHttpApp(
       listingType,
       listingType,
       maxPrice,
-      query,
-      query,
+      ...searchTerms,
       offset,
     );
     const sliced = rows.slice(0, 24);
@@ -2396,6 +2400,15 @@ export function createHttpApp(
     need(!category || PASS_CATEGORIES.includes(category as PassCategory), "Danh mục không hợp lệ.");
     need(!condition || PASS_CONDITIONS.includes(condition as PassCondition), "Tình trạng không hợp lệ.");
 
+    const areaTerms = area ? expandHanoiSearchTerms(area) : [];
+    const queryTerms = query ? expandHanoiSearchTerms(query) : [];
+    const areaSql = areaTerms.length
+      ? `(${areaTerms.map(() => "instr(p.search_text,?)>0").join(" OR ")})`
+      : "1=1";
+    const querySql = queryTerms.length
+      ? `(${queryTerms.map(() => "instr(p.search_text,?)>0").join(" OR ")})`
+      : "1=1";
+
     const rows = await c.all<PassItemRow>(
       `SELECT p.id,p.user_id,p.title,p.category,p.condition,p.price,p.original_price,p.area,
               p.pickup_note,p.description,p.status,p.created,p.updated,u.name AS author,
@@ -2411,16 +2424,16 @@ export function createHttpApp(
          AND (?='' OR p.condition=?)
          AND (?=0 OR p.price=0)
          AND p.price<=?
-         AND (?='' OR instr(p.search_text,?)>0)
-         AND (?='' OR instr(p.search_text,?)>0)
+         AND ${areaSql}
+         AND ${querySql}
        ORDER BY (p.status='available') DESC, p.updated DESC, p.id DESC
        LIMIT 25 OFFSET ?`,
       category, category,
       condition, condition,
       Number(freeOnly),
       maxPrice,
-      area, area,
-      query, query,
+      ...areaTerms,
+      ...queryTerms,
       offset,
     );
     const items = await Promise.all(

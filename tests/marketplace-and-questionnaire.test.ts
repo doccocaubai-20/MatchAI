@@ -567,3 +567,40 @@ test("seedDemo và clearDemo đồng bộ room_listing_specs và pass_items", as
     c.db.close();
   }
 });
+
+test("Tìm trọ và Chợ Pass hỗ trợ địa chỉ phường cũ/mới và cụm trường đại học Hà Nội", async (t) => {
+  const { session } = await setupServer(t);
+  const host = session();
+  const guest = session();
+
+  await registerCompleteUser(host, "mo-lao-host@test.vn", "Host Mỗ Lao");
+  await host("PUT", "/listings/mine", {
+    publish: true,
+    kind: "has-room",
+    title: "Phòng khép kín 25m2 ngõ 68 Mộ Lao gần trường",
+    area: "Mộ Lao, Hà Đông",
+    price: 2_300_000,
+    slots: 1,
+    move_in: "2026-09-01",
+    description: "Phòng sạch thoáng khu Mộ Lao, gần các trường đại học tại Hà Đông.",
+  });
+  await host("POST", "/pass-items", {
+    title: "Bàn học gỗ kèm ghế xoay",
+    category: "study",
+    condition: "good",
+    price: 350_000,
+    area: "Triều Khúc",
+    description: "Pass lại bàn học ở ngõ 66 Triều Khúc còn chắc chắn.",
+  });
+
+  // Tìm tên phường sau sáp nhập ("Đại Mỗ") hoặc trường ("PTIT") vẫn tìm thấy tin ở "Mộ Lao"
+  const byMergedWard = await guest<{ listings: RoomListing[] }>("GET", "/listings?q=" + encodeURIComponent("Đại Mỗ"));
+  assert.equal(byMergedWard.listings.length, 1);
+
+  const byUniversity = await guest<{ listings: RoomListing[] }>("GET", "/listings?q=" + encodeURIComponent("PTIT"));
+  assert.equal(byUniversity.listings.length, 1);
+
+  // Tìm tên phường mới ("Thanh Liệt") vẫn tìm thấy đồ pass ở "Triều Khúc"
+  const passMergedWard = await guest<{ items: unknown[] }>("GET", "/pass-items?q=" + encodeURIComponent("Thanh Liệt"));
+  assert.equal(passMergedWard.items.length, 1);
+});

@@ -1,3 +1,5 @@
+import { HERO_LANDMARK_CHIPS } from "./hanoi-places.js";
+
 export type LandingArea = "Cầu Giấy" | "Hà Đông" | "Thanh Xuân";
 export type LandingCompareTab = "match" | "discuss";
 export type LandingDemoPromptKey = "search" | "expiry" | "draft";
@@ -43,6 +45,7 @@ export interface LandingHandlers {
   onListings: () => void;
   onPassMarket: () => void;
   onQuickSearch?: (scope: "listings" | "pass" | "discover", query: string) => void;
+  onOpenQuickFinder?: () => void;
   onPrivacy: () => void;
   onHome: () => void;
 }
@@ -718,8 +721,15 @@ export function renderLandingPage(): string {
                 <input type="search" name="q" maxlength="120" placeholder="Ví dụ: Mỗ Lao dưới 2tr5, gần Kiến Trúc, có điều hòa...">
                 <button type="submit" class="btn btn-primary">Tìm ngay</button>
               </div>
+              <div class="lp-hero-chips" role="group" aria-label="Tìm nhanh theo trường đại học và khu vực">
+                <span class="lp-hero-chips-label">Tìm gần:</span>
+                ${HERO_LANDMARK_CHIPS.map(
+                  (c) => `<button type="button" class="lp-hero-chip" data-action="lp-hero-chip" data-query="${esc(c.query ?? c.label)}">${esc(c.label)}</button>`,
+                ).join("")}
+              </div>
             </form>
             <div class="lp-hero-ctas">
+              <button type="button" class="btn btn-outline lp-cta-sub" data-action="lp-quick-finder">Gợi ý nhanh 1 phút</button>
               <a href="/?register=1" class="btn btn-outline lp-cta-sub" data-action="go-auth" data-mode="register">Tạo hồ sơ tìm bạn</a>
               <a href="/?tin=all" class="btn btn-ghost lp-cta-sub" data-page="listings">Xem tất cả tin phòng</a>
             </div>
@@ -1185,6 +1195,25 @@ export function bindLandingBehaviors(
               ? "Ví dụ: Hà Đông dưới 2tr5, ngủ trước 23h, sinh viên Kiến Trúc..."
               : "Ví dụ: Mỗ Lao dưới 2tr5, gần Kiến Trúc, có điều hòa...";
       }
+      return;
+    }
+    if (action === "lp-hero-chip") {
+      event.preventDefault();
+      event.stopPropagation();
+      const form = pageEl.querySelector<HTMLFormElement>("#lp-quick-search");
+      const scope = ((form?.dataset.scope as "listings" | "pass" | "discover") || "listings");
+      const query = (trigger.dataset.query ?? "").trim();
+      if (handlers.onQuickSearch) {
+        handlers.onQuickSearch(scope, query);
+      } else {
+        handlers.onListings();
+      }
+      return;
+    }
+    if (action === "lp-quick-finder") {
+      event.preventDefault();
+      event.stopPropagation();
+      handlers.onOpenQuickFinder?.();
       return;
     }
     if (action === "lp-select-area") {

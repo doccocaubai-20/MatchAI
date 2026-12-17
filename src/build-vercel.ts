@@ -9,6 +9,6 @@ for (const name of ["ready.css", "legacy.css", "theme.css", "landing.css", "favi
 for (const name of readdirSync("static/media")) {
   copyFileSync("static/media/" + name, directory + "/static/media/" + name);
 }
-for (const name of ["app.js", "cohabitation.js", "landing.js", "profile-catalog.js", "match-score.js"]) {
+for (const name of ["app.js", "cohabitation.js", "hanoi-places.js", "landing.js", "profile-catalog.js", "match-score.js", "ux-enhancements.js"]) {
   copyFileSync("dist/browser/" + name, directory + "/static/" + name);
 }
