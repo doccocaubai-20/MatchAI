@@ -3815,6 +3815,12 @@ button.score-pill:hover {
   gap: 10px;
   flex-wrap: wrap;
 }
+.adaptive-header-title {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--forest);
+}
 .adaptive-section-pill {
   display: inline-flex;
   align-items: center;
