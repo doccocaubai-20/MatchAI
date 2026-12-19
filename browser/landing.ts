@@ -31,6 +31,7 @@ export interface LandingDemoMessage {
 
 export interface LandingState {
   mobileMenuOpen: boolean;
+  quickSearchScope: "discover" | "listings" | "pass";
   heroArea: LandingArea;
   heroMaxBudget: number;
   compareTab: LandingCompareTab;
@@ -270,14 +271,58 @@ export const SAMPLE_PROFILES: readonly LandingSampleProfile[] = [
   },
 ];
 
-const HERO_FEATURED = SAMPLE_PROFILES[0];
-const COMPARE_PAIR = [SAMPLE_PROFILES[0], SAMPLE_PROFILES[1]] as const;
+const HERO_FEATURED: LandingSampleProfile = {
+  id: "sp-ngoc-han",
+  name: "Ngọc Hân",
+  age: 21,
+  school: "Học viện Bưu chính",
+  area: "Hà Đông",
+  budgetMin: 2100,
+  budgetMax: 2900,
+  score: 91,
+  youAccept: 92,
+  otherAccept: 90,
+  sleepHours: "22:30 – 23:00",
+  moveText: "Chuyển ngay",
+  discussTopic: "Khách qua đêm",
+  lifestyleText: "5/6 câu trùng đáp án",
+  verified: true,
+  bio: "Tìm bạn ở ghép gần PTIT, thích phòng thoáng, nấu ăn nhẹ và giữ bếp gọn.",
+};
+
+const COMPARE_YOU_PROFILE: LandingSampleProfile = {
+  id: "sp-minh-thu",
+  name: "Minh Thư",
+  age: 21,
+  school: "ĐH Ngoại ngữ",
+  area: "Cầu Giấy",
+  budgetMin: 2400,
+  budgetMax: 3200,
+  score: 91,
+  youAccept: 92,
+  otherAccept: 90,
+  sleepHours: "22:30 – 23:00",
+  moveText: "Chuyển ngay",
+  discussTopic: "Khách qua đêm",
+  lifestyleText: "5/6 câu trùng đáp án",
+  verified: true,
+  bio: "Ngủ sớm, dùng tai nghe buổi tối và thích báo trước khi có bạn ghé chơi.",
+};
+
+const COMPARE_PAIR = [COMPARE_YOU_PROFILE, SAMPLE_PROFILES[1]] as const;
+
+const QS_PLACEHOLDERS: Record<"discover" | "listings" | "pass", string> = {
+  discover: "Hà Đông dưới 2tr5, ngủ trước 23h...",
+  listings: "Mỗ Lao dưới 2tr5, có điều hòa...",
+  pass: "Tủ lạnh mini, bàn học Hà Đông...",
+};
 
 const DEMO_DEFAULT_DRAFT =
   "Chào bạn! Bạn có thể cho mình biết thời gian nào tiện để cùng đi xem phòng không? Mình cũng muốn trao đổi trước về khu vực và những điều hai bên cần kiểm tra khi xem phòng.";
 
 export const landingState: LandingState = {
   mobileMenuOpen: false,
+  quickSearchScope: "discover",
   heroArea: "Cầu Giấy",
   heroMaxBudget: 3200,
   compareTab: "match",
@@ -322,13 +367,13 @@ const COMPARE_ROWS: Record<
       label: "Khách qua đêm (Tình huống sống chung)",
       badge: "Cần bàn quy ước",
       badgeTone: "warm",
-      note: "Khánh Vy chọn “Hỏi và chờ cả hai đồng ý”; Gia Linh chọn “Báo trước theo quy ước đã thống nhất”.",
+      note: "Minh Thư chọn “Hỏi và chờ cả hai đồng ý”; Gia Linh chọn “Báo trước theo quy ước đã thống nhất”.",
     },
     {
       label: "Tần suất có khách (Thói quen 1–5)",
       badge: "Chênh nhẹ 1 nấc",
       badgeTone: "warm",
-      note: "Khánh Vy ít mời khách (mức 1), Gia Linh đón bạn 2–3 lần/tháng (mức 3) — nên thống nhất khung giờ.",
+      note: "Minh Thư ít mời khách (mức 1), Gia Linh đón bạn 2–3 lần/tháng (mức 3) — nên thống nhất khung giờ.",
     },
     {
       label: "Phân chia việc nhà cuối tuần",
@@ -429,8 +474,8 @@ export function renderTryResults(): string {
               <small>${esc(p.school)} · ${esc(p.area)} · ${p.age} tuổi</small>
             </div>
           </div>
-          <div class="lp-sample-score" aria-label="Điểm phù hợp minh họa ${p.score} trên 100">
-            <strong>${p.score}</strong><span>/100</span>
+          <div class="lp-sample-score" aria-label="Mẫu minh họa">
+            <span>Mẫu minh họa</span>
           </div>
         </div>
         <div class="lp-sample-facts">
@@ -686,13 +731,13 @@ export function renderLandingPage(): string {
         ${brandMarkup(true)}
         <nav class="lp-nav" aria-label="Điều hướng trang giới thiệu">
           <a href="#cach-hoat-dong" class="lp-nav-link">Cách ở ghép</a>
-          <a href="/?tin=all" class="lp-nav-link" data-page="listings">Tìm trọ và ở ghép</a>
-          <a href="/?pass-do=all" class="lp-nav-link" data-page="pass-market">Chợ Pass đồ</a>
+          <a href="/?tin=all" class="lp-nav-link" data-page="listings">Tìm trọ</a>
+          <a href="/?pass-do=all" class="lp-nav-link" data-page="pass-market">Chợ Pass</a>
           <a href="/?auth=login" class="lp-nav-link" data-action="go-auth" data-mode="login">Đăng nhập</a>
-          <a href="/?register=1" class="btn btn-primary btn-sm lp-header-cta" data-action="go-auth" data-mode="register">Tạo hồ sơ</a>
+          <a href="/?register=1" class="btn btn-primary btn-sm lp-header-cta" data-action="go-auth" data-mode="register">Tìm bạn ngay</a>
         </nav>
         <div class="lp-mobile-header-actions">
-          <a href="/?register=1" class="btn btn-primary btn-sm lp-header-cta" data-action="go-auth" data-mode="register">Tạo hồ sơ</a>
+          <a href="/?register=1" class="btn btn-primary btn-sm lp-header-cta" data-action="go-auth" data-mode="register">Tìm bạn ngay</a>
           <button type="button" class="lp-menu-toggle" data-action="lp-toggle-menu" aria-expanded="${landingState.mobileMenuOpen}" aria-controls="lp-mobile-drawer" aria-label="${landingState.mobileMenuOpen ? "Đóng menu" : "Mở menu"}">
             ${ico(landingState.mobileMenuOpen ? CLOSE_SVG : MENU_SVG, 20)}
           </button>
@@ -700,8 +745,8 @@ export function renderLandingPage(): string {
       </div>
       <nav id="lp-mobile-drawer" class="lp-mobile-drawer" ${landingState.mobileMenuOpen ? "" : "hidden"} aria-label="Menu di động">
         <a href="#cach-hoat-dong" class="lp-mobile-link" data-action="lp-close-menu">Cách ở ghép</a>
-        <a href="/?tin=all" class="lp-mobile-link" data-page="listings">Tìm trọ và ở ghép</a>
-        <a href="/?pass-do=all" class="lp-mobile-link" data-page="pass-market">Chợ Pass đồ</a>
+        <a href="/?tin=all" class="lp-mobile-link" data-page="listings">Tìm trọ</a>
+        <a href="/?pass-do=all" class="lp-mobile-link" data-page="pass-market">Chợ Pass</a>
         <a href="/?auth=login" class="lp-mobile-link" data-action="go-auth" data-mode="login">Đăng nhập</a>
       </nav>
     </header>
@@ -711,17 +756,16 @@ export function renderLandingPage(): string {
       <section class="lp-hero">
         <div class="lp-container lp-hero-grid">
           <div class="lp-hero-copy">
-            <div class="lp-brand-stamp"><span class="lp-stamp-dot" aria-hidden="true"></span>Hà Đông · Thanh Xuân · Cầu Giấy</div>
-            <h1>Ở ghép đỡ lệch pha,<br>tìm phòng khỏi mù mờ.</h1>
-            <p class="lp-hero-lead">So kỹ giờ ngủ, điều hòa, dọn dẹp và ranh giới hai chiều tại Hà Đông, Thanh Xuân, Cầu Giấy. Kèm bảng tin tìm trọ rõ điện nước và chợ pass đồ sinh viên quanh khu bạn ở.</p>
-            <form id="lp-quick-search" class="lp-quick-search" aria-label="Tìm nhanh phòng trọ, đồ pass hoặc bạn ở ghép">
-              <div class="lp-qs-tabs" role="tablist">
-                <button type="button" class="lp-qs-tab is-active" data-action="lp-qs-scope" data-scope="listings">Tìm phòng trọ</button>
-                <button type="button" class="lp-qs-tab" data-action="lp-qs-scope" data-scope="pass">Chợ Pass đồ</button>
-                <button type="button" class="lp-qs-tab" data-action="lp-qs-scope" data-scope="discover">Tìm bạn ở ghép</button>
+            <h1>Tìm bạn ở ghép hợp nếp,<br>ở chung khỏi lệch pha.</h1>
+            <p class="lp-hero-lead">So khớp giờ ngủ, điều hòa, vệ sinh và ranh giới hai chiều tại Hà Đông, Thanh Xuân, Cầu Giấy — kèm bảng tin phòng trọ và chợ pass đồ sinh viên.</p>
+            <form id="lp-quick-search" class="lp-quick-search" data-scope="${landingState.quickSearchScope}" aria-label="Tìm nhanh bạn ở ghép, phòng trọ hoặc đồ pass">
+              <div class="lp-qs-tabs" role="tablist" aria-label="Chế độ tìm kiếm">
+                <button type="button" role="tab" aria-selected="${landingState.quickSearchScope === "discover"}" class="lp-qs-tab ${landingState.quickSearchScope === "discover" ? "is-active" : ""}" data-action="lp-qs-scope" data-scope="discover">Tìm bạn ở ghép</button>
+                <button type="button" role="tab" aria-selected="${landingState.quickSearchScope === "listings"}" class="lp-qs-tab ${landingState.quickSearchScope === "listings" ? "is-active" : ""}" data-action="lp-qs-scope" data-scope="listings">Tìm phòng trọ</button>
+                <button type="button" role="tab" aria-selected="${landingState.quickSearchScope === "pass"}" class="lp-qs-tab ${landingState.quickSearchScope === "pass" ? "is-active" : ""}" data-action="lp-qs-scope" data-scope="pass">Chợ Pass đồ</button>
               </div>
               <div class="lp-qs-row">
-                <input type="search" name="q" maxlength="120" placeholder="Ví dụ: Mỗ Lao dưới 2tr5, gần Kiến Trúc, có điều hòa...">
+                <input type="search" name="q" maxlength="120" placeholder="${esc(QS_PLACEHOLDERS[landingState.quickSearchScope])}">
                 <button type="submit" class="btn btn-primary">Tìm ngay</button>
               </div>
               <div class="lp-hero-chips" role="group" aria-label="Tìm nhanh theo trường đại học và khu vực">
@@ -732,9 +776,8 @@ export function renderLandingPage(): string {
               </div>
             </form>
             <div class="lp-hero-ctas">
-              <button type="button" class="btn btn-outline lp-cta-sub" data-action="lp-quick-finder">Gợi ý nhanh 1 phút</button>
-              <a href="/?register=1" class="btn btn-outline lp-cta-sub" data-action="go-auth" data-mode="register">Tạo hồ sơ tìm bạn</a>
-              <a href="/?tin=all" class="btn btn-ghost lp-cta-sub" data-page="listings">Xem tất cả tin phòng</a>
+              <a href="/?register=1" class="btn btn-primary lp-cta-main" data-action="go-auth" data-mode="register">Tạo hồ sơ tìm bạn</a>
+              <a href="/?tin=all" class="btn btn-ghost lp-cta-sub" data-page="listings">Xem bảng tin tìm trọ</a>
             </div>
           </div>
 
@@ -746,14 +789,15 @@ export function renderLandingPage(): string {
               </picture>
             </div>
 
-            <aside class="lp-hero-card" aria-label="Ví dụ thẻ tương thích">
+            <aside class="lp-hero-card" aria-label="Ví dụ tương thích hai chiều">
               <div class="lp-hero-card-top">
                 <div>
+                  <span class="lp-hero-card-label">Ví dụ tương thích · 2 chiều</span>
                   <div class="lp-hero-card-name">${esc(HERO_FEATURED.name)} · ${HERO_FEATURED.age}t · ${esc(HERO_FEATURED.area)}</div>
                 </div>
-                <div class="lp-hero-score">
-                  <strong>${HERO_FEATURED.score}</strong>
-                  <span>điểm</span>
+                <div class="lp-hero-fit-pair" aria-label="Họ hợp bạn ${HERO_FEATURED.youAccept} phần trăm, bạn hợp họ ${HERO_FEATURED.otherAccept} phần trăm">
+                  <div><strong>${HERO_FEATURED.youAccept}%</strong><span>Họ hợp bạn</span></div>
+                  <div><strong>${HERO_FEATURED.otherAccept}%</strong><span>Bạn hợp họ</span></div>
                 </div>
               </div>
               <dl class="lp-hero-card-facts">
@@ -1197,21 +1241,19 @@ export function bindLandingBehaviors(
     if (action === "lp-qs-scope") {
       event.preventDefault();
       event.stopPropagation();
-      const scope = trigger.dataset.scope;
+      const scope = trigger.dataset.scope as "discover" | "listings" | "pass" | undefined;
       const form = pageEl.querySelector<HTMLFormElement>("#lp-quick-search");
-      if (!form || !scope) return;
+      if (!form || !scope || !(scope in QS_PLACEHOLDERS)) return;
+      landingState.quickSearchScope = scope;
       form.dataset.scope = scope;
       form.querySelectorAll<HTMLButtonElement>("[data-action='lp-qs-scope']").forEach((btn) => {
-        btn.classList.toggle("is-active", btn.dataset.scope === scope);
+        const active = btn.dataset.scope === scope;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-selected", String(active));
       });
       const input = form.querySelector<HTMLInputElement>('input[name="q"]');
       if (input) {
-        input.placeholder =
-          scope === "pass"
-            ? "Ví dụ: tủ lạnh mini dưới 2tr, bàn học Hà Đông, đồ tặng 0đ..."
-            : scope === "discover"
-              ? "Ví dụ: Hà Đông dưới 2tr5, ngủ trước 23h, sinh viên Kiến Trúc..."
-              : "Ví dụ: Mỗ Lao dưới 2tr5, gần Kiến Trúc, có điều hòa...";
+        input.placeholder = QS_PLACEHOLDERS[scope];
       }
       return;
     }
@@ -1219,7 +1261,7 @@ export function bindLandingBehaviors(
       event.preventDefault();
       event.stopPropagation();
       const form = pageEl.querySelector<HTMLFormElement>("#lp-quick-search");
-      const scope = ((form?.dataset.scope as "listings" | "pass" | "discover") || "listings");
+      const scope = ((form?.dataset.scope as "listings" | "pass" | "discover") || landingState.quickSearchScope);
       const query = (trigger.dataset.query ?? "").trim();
       if (handlers.onQuickSearch) {
         handlers.onQuickSearch(scope, query);
@@ -1304,7 +1346,7 @@ export function bindLandingBehaviors(
     if (!(form instanceof HTMLFormElement) || form.id !== "lp-quick-search") return;
     event.preventDefault();
     event.stopPropagation();
-    const scope = (form.dataset.scope as "listings" | "pass" | "discover") || "listings";
+    const scope = (form.dataset.scope as "listings" | "pass" | "discover") || landingState.quickSearchScope;
     const query = (form.querySelector<HTMLInputElement>('input[name="q"]')?.value ?? "").trim();
     if (handlers.onQuickSearch) {
       handlers.onQuickSearch(scope, query);

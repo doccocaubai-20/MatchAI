@@ -180,14 +180,14 @@ const titlemap = {
   "my-pass": "Đồ pass của tôi",
   "contract-scan": "Soi hợp đồng thuê trọ",
   saved: "Hồ sơ đã lưu",
-  inbox: "Kết nối",
-  house: "Góc sống chung",
+  inbox: "Tin nhắn",
+  house: "Nhà chung",
   referral: "Giới thiệu bạn bè",
   plans: "Gói dịch vụ",
   support: "Trung tâm hỗ trợ",
   ticket: "Hỗ trợ chi tiết",
   chat: "Trò chuyện",
-  "house-detail": "Góc sống chung",
+  "house-detail": "Nhà chung",
   profile: "Hồ sơ cá nhân",
   settings: "Cài đặt",
   admin: "Quản trị",
@@ -744,7 +744,9 @@ function restoreSetupDraft() {
   if (!saved) return;
   if (saved.profileDraft) S.profileDraft = saved.profileDraft;
   if (saved.lifestyleDraft) S.lifestyleDraft = saved.lifestyleDraft;
-  if (typeof saved.setupStep === "number" && saved.setupStep >= 0) S.setupStep = saved.setupStep;
+  if (typeof saved.setupStep === "number" && saved.setupStep >= 0) {
+    S.setupStep = Math.min(5, Math.floor(saved.setupStep));
+  }
   S.setupMode = "full";
 }
 
@@ -1063,11 +1065,11 @@ function formatPersonName(name: string) {
 function scoreRingSvg(score: number, personId = "") {
   const clamped = Math.max(0, Math.min(100, Number(score) || 0));
   const tier = clamped >= 84 ? "high" : clamped >= 70 ? "mid" : "low";
-  const tip = "Điểm tổng hợp gồm nếp sống hai chiều, ngân sách, ngày chuyển và tình huống sống chung — bấm để xem chi tiết từng mục";
-  const inner = `<span class="score-pill-num"><strong>${clamped}</strong><small>/100</small></span><span class="score-pill-sub">Tổng điểm</span>`;
+  const tip = "Điểm tổng hợp kết hợp nếp sống hai chiều với ngân sách, ngày chuyển, tình huống sống chung, trường và quê quán — bấm để xem chi tiết từng mục";
+  const inner = `<span class="score-pill-num"><strong>${clamped}</strong><small>%</small></span><span class="score-pill-sub">Hợp nhau</span>`;
   return personId
-    ? `<button type="button" class="score-pill ${tier}" data-action="view-person" data-id="${esc(personId)}" title="${tip}" aria-label="Điểm tổng hợp ${clamped} trên 100 — xem chi tiết">${inner}</button>`
-    : `<div class="score-pill ${tier}" title="${tip}" aria-label="Điểm tổng hợp ${clamped} trên 100">${inner}</div>`;
+    ? `<button type="button" class="score-pill ${tier}" data-action="view-person" data-id="${esc(personId)}" title="${tip}" aria-label="Độ phù hợp tổng hợp ${clamped} trên 100 — xem chi tiết">${inner}</button>`
+    : `<div class="score-pill ${tier}" title="${tip}" aria-label="Độ phù hợp tổng hợp ${clamped} trên 100">${inner}</div>`;
 }
 function hdr(
   _kicker: string,
@@ -1139,11 +1141,10 @@ function mobileNavigation() {
     ["discover", icons.discover, "Tìm bạn"],
     ["listings", svg(svgPaths.listings), "Tìm trọ"],
     ["pass-market", svg(svgPaths.passBag), "Pass đồ"],
-    ["inbox", icons.inbox, "Kết nối"],
+    ["inbox", icons.inbox, "Tin nhắn"],
   ] as const;
   const current =
     S.page === "chat" ? "inbox"
-    : S.page === "setup" ? "home"
     : S.page === "listing-detail" || S.page === "my-listing" ? "listings"
     : S.page === "pass-detail" || S.page === "my-pass" ? "pass-market"
     : S.page;
@@ -1241,7 +1242,10 @@ function authRightContent() {
         <input id="register-confirm-password" type="password" name="confirm_password" minlength="10" maxlength="150" required autocomplete="new-password" placeholder="Nhập lại mật khẩu giống ở trên">
         <div id="register-match-hint" class="auth-match-hint" aria-live="polite"></div>
       </div>
-      <div class="field"><label>Mã giới thiệu (không bắt buộc)</label><input name="referral" placeholder="RMXXXXXXXX" maxlength="20"></div>
+      <details class="auth-optional-details">
+        <summary>Có mã giới thiệu? (không bắt buộc)</summary>
+        <div class="field" style="margin-top:8px"><input name="referral" placeholder="RMXXXXXXXX" maxlength="20" aria-label="Mã giới thiệu"></div>
+      </details>
       <label class="consent-check-label" style="margin:10px 0 4px"><input type="checkbox" name="adult" required><span>Tôi xác nhận mình từ 18 tuổi trở lên</span></label>` : ""}
       <button class="btn btn-primary full" style="margin-top:14px" type="submit">${reg ? "Tạo tài khoản và bắt đầu" : "Đăng nhập"}</button>
       ${S.googleEnabled ? `<div class="auth-divider"><span>hoặc</span></div>${button("auth-google", "Tiếp tục với Google", "btn btn-outline full google-action")}` : ""}
@@ -1358,16 +1362,16 @@ function topbarUserMenu(u: { email?: string; avatar_url?: string; picture?: stri
   </details>`;
 }
 
-function topnavBtn(page: Page, label: string, activeSet: Page[], badge = "") {
+function topnavBtn(page: Page, label: string, activeSet: Page[], badge = "", flagship = false) {
   const isActive = activeSet.includes(S.page);
-  return `<button type="button" class="topnav-btn ${isActive ? "active" : ""}" data-page="${page}">${label}${badge}</button>`;
+  return `<button type="button" class="topnav-btn ${flagship ? "is-flagship " : ""}${isActive ? "active" : ""}" data-page="${page}">${label}${badge}</button>`;
 }
 
 function chrome(content: string) {
   let u = S.me.user,
-    p = S.me.profile,
     avatarName = u.name;
-  return `<div class="layout"><div class="sidebar-scrim ${S.mobile ? "open" : ""}" data-action="close-mobile-menu"></div><aside class="sidebar ${S.mobile ? "open" : ""}"><div class="brand" data-page="home"><span class="brand-symbol">${svg(BRAND_MARK_SVG, 19)}</span><div><div class="brandname">Roommate<span>Match</span></div><div class="brandsub">Ở ghép hợp nếp sống</div></div></div><nav class="nav">${nav("home", "Tổng quan", icons.home)}${nav("discover", "Tìm bạn ở ghép", icons.discover)}${nav("listings", "Tìm trọ và ở ghép", svg(svgPaths.listings))}${nav("pass-market", "Chợ Pass đồ", svg(svgPaths.passBag))}${nav("contract-scan", "Soi hợp đồng thuê trọ", svg(svgPaths.checkCircle))}${nav("saved", "Hồ sơ đã lưu", icons.saved)}${nav("inbox", "Tin nhắn và kết nối", icons.inbox, activityBadge("nav-badge"))}${nav("house", "Góc sống chung", icons.house)}${nav("profile", "Hồ sơ của tôi", icons.profile)}${nav("settings", "Cài đặt", icons.settings)}${u.is_admin ? nav("admin", "Quản trị", icons.admin) : ""}</nav></aside><main class="main"><header class="topbar"><div class="topbar-inner"><div class="toolbar-side"><button class="iconbtn top-menu" data-action="menu" aria-label="Mở menu">${svg(svgPaths.menu, 18)}</button><a class="topbar-brand" href="#home" data-page="home"><span class="brand-symbol">${svg(BRAND_MARK_SVG, 18)}</span><div class="brandname">Roommate<span>Match</span></div></a></div><nav class="topnav" aria-label="Điều hướng chính">${topnavBtn("discover", "Tìm bạn", ["discover", "saved"])}${topnavBtn("listings", "Tìm trọ", ["listings", "listing-detail", "my-listing"])}${topnavBtn("pass-market", "Chợ Pass", ["pass-market", "pass-detail", "my-pass"])}${topnavBtn("inbox", "Tin nhắn", ["inbox", "chat"], activityBadge("nav-badge"))}${topnavBtn("house", "Nhà chung", ["house", "house-detail"])}</nav><div class="toolbar-side"><details class="quick-post-dropdown"><summary class="btn btn-primary btn-sm">+ Đăng tin</summary><div class="quick-post-popover"><button type="button" class="quick-post-item" data-action="manage-listing">${svg(svgPaths.listings, 15)}<span>Đăng tin phòng / ở ghép</span></button><button type="button" class="quick-post-item" data-action="manage-pass">${svg(svgPaths.passBag, 15)}<span>Đăng món đồ Pass</span></button><button type="button" class="quick-post-item" data-page="contract-scan">${svg(svgPaths.checkCircle, 15)}<span>Soi hợp đồng thuê trọ</span></button></div></details><button class="iconbtn activity-button" data-action="go-activity" aria-label="Hoạt động kết nối" title="Hoạt động kết nối">${svg(svgPaths.inbox, 18)}${activityBadge()}</button>${topbarUserMenu(u, avatarName)}</div></div></header><div class="pageview">${S.page === "home" || S.page === "setup" ? "" : publicBanner()}${content}${foot()}</div></main>${mobileNavigation()}</div>${S.dialog ? dialogMarkup() : ""}`;
+  const hideMobileNav = S.page === "setup";
+  return `<div class="layout"><div class="sidebar-scrim ${S.mobile ? "open" : ""}" data-action="close-mobile-menu"></div><aside class="sidebar ${S.mobile ? "open" : ""}"><div class="brand" data-page="home"><span class="brand-symbol">${svg(BRAND_MARK_SVG, 19)}</span><div><div class="brandname">Roommate<span>Match</span></div><div class="brandsub">Ở ghép hợp nếp sống</div></div></div><nav class="nav">${nav("home", "Tổng quan", icons.home)}${nav("discover", "Tìm bạn ở ghép", icons.discover)}${nav("listings", "Tìm trọ và ở ghép", svg(svgPaths.listings))}${nav("pass-market", "Chợ Pass đồ", svg(svgPaths.passBag))}${nav("contract-scan", "Soi hợp đồng thuê trọ", svg(svgPaths.checkCircle))}${nav("saved", "Hồ sơ đã lưu", icons.saved)}${nav("inbox", "Tin nhắn", icons.inbox, activityBadge("nav-badge"))}${nav("house", "Nhà chung", icons.house)}${nav("profile", "Hồ sơ của tôi", icons.profile)}${nav("settings", "Cài đặt", icons.settings)}${u.is_admin ? nav("admin", "Quản trị", icons.admin) : ""}</nav></aside><main class="main"><header class="topbar"><div class="topbar-inner"><div class="toolbar-side"><button class="iconbtn top-menu" data-action="menu" aria-label="Mở menu">${svg(svgPaths.menu, 18)}</button><a class="topbar-brand" href="#home" data-page="home"><span class="brand-symbol">${svg(BRAND_MARK_SVG, 18)}</span><div class="brandname">Roommate<span>Match</span></div></a></div><nav class="topnav" aria-label="Điều hướng chính">${topnavBtn("discover", "Tìm bạn", ["discover", "saved"], "", true)}${topnavBtn("listings", "Tìm trọ", ["listings", "listing-detail", "my-listing"])}${topnavBtn("pass-market", "Chợ Pass", ["pass-market", "pass-detail", "my-pass"])}${topnavBtn("inbox", "Tin nhắn", ["inbox", "chat"], activityBadge("nav-badge"))}${topnavBtn("house", "Nhà chung", ["house", "house-detail"])}</nav><div class="toolbar-side"><details class="quick-post-dropdown"><summary class="btn btn-primary btn-sm">+ Đăng tin</summary><div class="quick-post-popover"><button type="button" class="quick-post-item" data-action="manage-listing">${svg(svgPaths.listings, 15)}<span>Đăng tin phòng / ở ghép</span></button><button type="button" class="quick-post-item" data-action="manage-pass">${svg(svgPaths.passBag, 15)}<span>Đăng món đồ Pass</span></button><button type="button" class="quick-post-item" data-page="contract-scan">${svg(svgPaths.checkCircle, 15)}<span>Soi hợp đồng thuê trọ</span></button></div></details><button class="iconbtn activity-button" data-action="go-activity" aria-label="Tin nhắn và kết nối" title="Tin nhắn và kết nối">${svg(svgPaths.inbox, 18)}${activityBadge()}</button>${topbarUserMenu(u, avatarName)}</div></div></header><div class="pageview${hideMobileNav ? " is-setup-page" : ""}">${S.page === "home" || S.page === "setup" ? "" : publicBanner()}${content}${foot()}</div></main>${hideMobileNav ? "" : mobileNavigation()}</div>${S.dialog ? dialogMarkup() : ""}`;
 }
 function homePage() {
   const { profile, user, limits } = S.me;
@@ -1379,143 +1383,94 @@ function homePage() {
   const activeCount = incoming + unread + meetings;
 
   const cleanName = user.name.replace(/\s*\(demo\)/gi, "").trim() || user.name;
-  const activityParts = [
-    incoming ? `${incoming} lời mời đến` : "",
-    unread ? `${unread} tin nhắn chưa đọc` : "",
-    meetings ? `${meetings} lịch hẹn` : "",
-  ].filter(Boolean);
-
-  let subtitle = results
-    ? `Hồ sơ đang bật hiển thị · Có ${results.total} bạn hợp nhịp sinh hoạt để bạn xem trước.`
-    : "Hồ sơ đang bật hiển thị · Khám phá người hợp nếp sống trước khi đặt cọc phòng.";
-  let primaryCta = button("go-discover", "Khám phá hồ sơ", "btn btn-primary");
-  let secondaryCta = button("go-profile", "Chỉnh hồ sơ", "btn btn-outline");
-
-  if (!profile.profile_complete) {
-    subtitle = "Điền nhanh nếp sinh hoạt và ngân sách để hệ thống lọc ra những bạn hợp nhịp nhất.";
-    primaryCta = button("go-profile", "Thiết lập hồ sơ", "btn btn-primary");
-    secondaryCta = button("go-discover", "Xem danh sách", "btn btn-outline");
-  } else if (!profile.active || expired) {
-    subtitle = !profile.active
-      ? "Hồ sơ đang tạm ẩn khỏi danh sách tìm kiếm. Bật lại để mọi người nhìn thấy bạn."
-      : "Hồ sơ tạm ẩn sau 72 giờ chưa xác nhận. Xác nhận lại để hiển thị trở lại ngay.";
-    primaryCta = button(
-      "renew",
-      `${svg(svgPaths.check, 15)} ${!profile.active ? "Bật lại hồ sơ ngay" : "Xác nhận vẫn đang tìm"}`,
-      "btn btn-primary",
-    );
-    secondaryCta = button("go-discover", "Khám phá hồ sơ", "btn btn-outline");
-  } else if (activeCount > 0) {
-    subtitle = `Bạn có ${activityParts.join(", ")} đang chờ phản hồi.`;
-    primaryCta = button("go-activity", "Mở hộp thư", "btn btn-primary");
-    secondaryCta = button("go-discover", "Khám phá hồ sơ", "btn btn-outline");
-  }
-
-  const quotaPct = limits.limit ? Math.round((limits.remaining / limits.limit) * 100) : 0;
   const featuredListing = S.homeListings?.[0] ?? null;
 
-  const statusCardHtml = !profile.profile_complete
-    ? `<article class="dash-tile">
-        <div class="bento-tile-head">
-          <span class="dash-tile-label">Trạng thái hồ sơ</span>
-          <span class="status-badge warn">Chưa hoàn tất</span>
-        </div>
-        <div class="dash-status-body">
-          <h3>Cần hoàn thiện hồ sơ</h3>
-          <p>Điền thói quen sinh hoạt khoảng 2 phút để hệ thống chấm điểm hai chiều.</p>
-        </div>
-        <div class="dash-tile-foot">${button("go-profile", "Thiết lập hồ sơ", "btn btn-primary btn-sm full")}</div>
-      </article>`
+  const statusChipHtml = !profile.profile_complete
+    ? `<button type="button" class="home-status-pill is-warn" data-action="go-profile">Chưa hoàn thiện hồ sơ</button>`
     : !profile.active || expired
-      ? `<article class="dash-tile is-attention">
-          <div class="bento-tile-head">
-            <span class="dash-tile-label">Trạng thái hồ sơ</span>
-            <span class="status-badge warn">Đang tạm ẩn</span>
-          </div>
-          <div class="dash-status-body">
-            <h3>${!profile.active ? "Hồ sơ đang tạm ẩn" : "Hồ sơ tự ẩn sau 72 giờ"}</h3>
-            <p>${!profile.active ? "Bật hiển thị để xuất hiện lại trong gợi ý của những người hợp nếp sống." : "Xác nhận lại để xuất hiện trở lại trong gợi ý của những người hợp nếp sống."}</p>
-          </div>
-          <div class="dash-tile-foot">${button("renew", `${svg(svgPaths.check, 14)} ${!profile.active ? "Bật hiển thị ngay" : "Xác nhận vẫn đang tìm"}`, "btn btn-primary btn-sm full")}</div>
-        </article>`
-      : `<article class="dash-tile">
-          <div class="bento-tile-head">
-            <span class="dash-tile-label">Trạng thái hồ sơ</span>
-            <span class="status-badge ok"><span class="live-dot"></span>Đang bật</span>
-          </div>
-          <div class="dash-status-body">
-            <h3>${results ? `${results.total} hồ sơ phù hợp` : "Đề xuất đang mở"}</h3>
-            <p>Đang hiển thị cho người khớp thói quen. Làm mới định kỳ mỗi 72 giờ.</p>
-          </div>
-          <div class="dash-tile-foot">${button("renew", `${svg(svgPaths.check, 14)} Làm mới hiển thị`, "btn btn-outline btn-sm full")}</div>
-        </article>`;
+      ? `<button type="button" class="home-status-pill is-warn" data-action="renew">${svg(svgPaths.check, 13)} ${!profile.active ? "Đang tạm ẩn · Bật lại" : "Hết 72h · Xác nhận lại"}</button>`
+      : `<button type="button" class="home-status-pill is-ok" data-action="renew" title="Bấm để làm mới 72 giờ hiển thị"><span class="live-dot"></span>Đang hiển thị</button>`;
 
-  const savedCount = results?.profiles.filter((x) => x.saved).length ?? 0;
-  const highlightCardHtml = featuredListing
-    ? `<article class="dash-tile">
-        <div class="bento-tile-head">
-          <span class="dash-tile-label">Tin ở ghép mới</span>
-          <span class="status-badge ok">${listingKinds[featuredListing.kind]}</span>
-        </div>
-        <div class="bento-listing-plain">
-          <div class="bento-listing-area">${esc(featuredListing.area)} · Cần ${featuredListing.slots} bạn</div>
-          <strong class="bento-listing-title">${esc(featuredListing.title)}</strong>
-          <div class="bento-listing-price"><b>${money(featuredListing.price)}</b><span>/tháng</span></div>
-        </div>
-        <div class="dash-tile-foot">
-          <a class="btn btn-outline btn-sm full" href="${listingLink(featuredListing.id)}" data-action="view-listing" data-id="${esc(featuredListing.id)}">Xem chi tiết tin</a>
-        </div>
-      </article>`
-    : `<article class="dash-tile">
-        <div class="bento-tile-head">
-          <span class="dash-tile-label">Hồ sơ quan tâm</span>
-          <span class="status-badge">${savedCount} đã lưu</span>
-        </div>
-        <div class="bento-listing-plain">
-          <strong class="bento-listing-title">${savedCount ? `Bạn đang lưu ${savedCount} hồ sơ phù hợp` : "Lọc theo khu vực và nếp sống"}</strong>
-          <p class="fsmall muted" style="margin:4px 0 0">Xem giải thích từng tiêu chí khớp thói quen trước khi nhắn tin.</p>
-        </div>
-        <div class="dash-tile-foot">${button(savedCount ? "go-saved-nav" : "go-discover", savedCount ? "Mở hồ sơ đã lưu" : "Mở trang Tìm bạn", "btn btn-outline btn-sm full", savedCount ? 'data-page="saved"' : "")}</div>
-      </article>`;
+  const topActionHtml = !profile.profile_complete
+    ? button("go-profile", "Hoàn thiện hồ sơ", "btn btn-primary btn-sm")
+    : button("go-discover", "Mở Tìm bạn →", "btn btn-primary btn-sm");
 
-  return `<section class="dash-header dash-hero-banner">
-      <div class="dash-header-copy">
-        <span class="hero-scene-tag"><span class="hero-scene-dot" aria-hidden="true"></span>Không gian ở ghép của bạn</span>
-        <h1 class="dash-title">Chào ${esc(cleanName)}</h1>
-        <p class="dash-subtitle">${esc(subtitle)}</p>
+  const roommateSection = !profile.profile_complete
+    ? visualEmpty({
+        image: "/static/media/hero-morning.webp",
+        badge: "Bước đầu tìm bạn ở ghép",
+        title: "Hoàn thiện hồ sơ 6 bước để xem bạn hợp nhịp nhất",
+        desc: "Chọn khu vực, ngân sách, giờ ngủ, dọn dẹp và ranh giới sống chung — hệ thống tự so khớp hai chiều và chỉ rõ điểm cần bàn trước khi ở.",
+        pills: ["So khớp hai chiều", "Biết điểm lệch trước khi dọn vào", "6 bước gọn gàng"],
+        actions: button("go-profile", "Bắt đầu thiết lập hồ sơ"),
+      })
+    : `<section class="home-matches-section">
+        <div class="sectionline" style="margin-top:0">
+          <div>
+            <h2>Bạn ở ghép hợp nhịp nhất</h2>
+            <small class="muted">${results ? `Có ${results.total} hồ sơ phù hợp theo nếp sống của bạn` : "Đang tìm người hợp nếp sống…"}</small>
+          </div>
+          ${button("go-discover", "Xem tất cả →", "mini-action")}
+        </div>
+        ${!results
+          ? skeletonCards(4, "home-cards-grid")
+          : results.profiles.length
+            ? `<div class="card-grid home-cards-grid">${results.profiles.slice(0, 4).map(personCard).join("")}</div>`
+            : visualEmpty({
+                image: "/static/media/bg-morning-apartment.webp",
+                badge: "Đang mở rộng tìm kiếm",
+                title: "Chưa có bạn ở ghép khớp toàn bộ điều kiện",
+                desc: "Thử nới nhẹ khu vực hoặc ngân sách để xem thêm những bạn gần nhất cùng lý do cần trao đổi thêm.",
+                pills: ["Không bị giới hạn khu vực", "Thấy rõ điểm cần bàn"],
+                actions: button("show-other-profiles", "Xem hồ sơ khác", "btn btn-primary"),
+              })}
+      </section>`;
+
+  const companionHtml = `<section class="home-companion-section">
+      <div class="sectionline"><h2>Đi kèm cho hành trình chuyển trọ</h2></div>
+      <div class="home-companion-grid">
+        <article class="home-companion-card">
+          <div class="home-companion-head">
+            <span class="home-companion-ico">${svg(svgPaths.listings, 16)}</span>
+            <strong>Tìm phòng trọ</strong>
+          </div>
+          <p>${featuredListing
+            ? `${esc(featuredListing.title)} · ${formatCompactPriceVnd(featuredListing.price)}/tháng (${esc(featuredListing.area)})`
+            : "Bảng tin rõ tiền điện nước, cọc và các mục cần hỏi chủ nhà."}</p>
+          <a class="home-companion-link" href="/?tin=all" data-page="listings">Xem bảng tin phòng →</a>
+        </article>
+        <article class="home-companion-card">
+          <div class="home-companion-head">
+            <span class="home-companion-ico">${svg(svgPaths.passBag, 16)}</span>
+            <strong>Chợ Pass đồ</strong>
+          </div>
+          <p>Bàn học, tủ lạnh mini, quạt và đồ tặng 0đ từ sinh viên quanh Hà Đông, Thanh Xuân, Cầu Giấy.</p>
+          <a class="home-companion-link" href="/?pass-do=all" data-page="pass-market">Dạo Chợ Pass →</a>
+        </article>
+        <article class="home-companion-card">
+          <div class="home-companion-head">
+            <span class="home-companion-ico">${svg(svgPaths.house, 16)}</span>
+            <strong>Nhà chung</strong>
+          </div>
+          <p>Lưu thỏa thuận sống chung, chia đều hóa đơn 50/50 và check-in hòa giải khi đã dọn vào.</p>
+          <a class="home-companion-link" href="#house" data-page="house">Mở Nhà chung →</a>
+        </article>
       </div>
-      <div class="dash-header-actions">${primaryCta}${secondaryCta}</div>
+    </section>`;
+
+  return `<section class="home-welcome-strip">
+      <div class="home-welcome-copy">
+        <h1>Chào ${esc(cleanName)}</h1>
+        <div class="home-status-row">
+          ${statusChipHtml}
+          <span class="home-meta-pill tabular">Còn <b>${limits.remaining}/${limits.limit}</b> lượt mời</span>
+          <button type="button" class="home-meta-pill is-link" data-page="inbox">${activeCount ? `<b>${incoming}</b> lời mời · <b>${unread}</b> chưa đọc · <b>${meetings}</b> lịch hẹn` : "Hộp thư trống"}</button>
+        </div>
+      </div>
+      <div class="home-welcome-actions">${topActionHtml}${profile.profile_complete ? button("go-profile", "Hồ sơ", "btn btn-outline btn-sm") : ""}</div>
     </section>
-    <section class="dash-bento">
-      ${statusCardHtml}
-      <article class="dash-tile bento-activity">
-        <div class="bento-tile-head">
-          <span class="dash-tile-label">Kết nối và lượt mời</span>
-          <button type="button" class="mini-action" data-action="go-activity">Mở hộp thư</button>
-        </div>
-        <div class="bento-kpi-trio">
-          <button type="button" class="bento-kpi" data-page="inbox"><strong>${incoming}</strong><span>Lời mời</span></button>
-          <button type="button" class="bento-kpi" data-page="inbox"><strong>${unread}</strong><span>Chưa đọc</span></button>
-          <button type="button" class="bento-kpi" data-page="inbox"><strong>${meetings}</strong><span>Lịch hẹn</span></button>
-        </div>
-        <div class="bento-quota-inline dash-tile-foot${limits.remaining === 0 ? " is-exhausted" : ""}">
-          <div class="bento-quota-head">
-            <span>Lượt gửi lời mời</span>
-            <strong class="tabular">${limits.remaining}/${limits.limit} lượt</strong>
-          </div>
-          <div class="mini-meter${limits.remaining === 0 ? " is-empty" : ""}"><span style="width:${quotaPct}%"></span></div>
-          <div class="bento-quota-note">${limits.remaining === 0 ? `Đã hết lượt mời (${planById(limits.plan).inviteWindowLabel}) · Trò chuyện ở Hộp thư vẫn mở.` : `Còn ${limits.remaining} lượt mời mới (${planById(limits.plan).inviteWindowLabel}).`}</div>
-        </div>
-      </article>
-      ${highlightCardHtml}
-    </section>
-    ${profile.profile_complete ? `<div class="sectionline"><h2>Gợi ý theo hồ sơ của bạn</h2>
-      ${button("go-discover", "Xem tất cả", "mini-action")}</div>
-      ${!results
-        ? skeletonCards(4, "home-cards-grid")
-        : results.profiles.length
-          ? `<div class="card-grid home-cards-grid">${results.profiles.slice(0, 4).map(personCard).join("")}</div>`
-          : dataEmpty(svg(svgPaths.home, 24), "Chưa có hồ sơ đủ điều kiện", "Xem các hồ sơ khác và lý do hai bên chưa phù hợp.", button("show-other-profiles", "Xem hồ sơ khác", "btn btn-outline"))}` : ""}`;
+    ${roommateSection}
+    ${companionHtml}`;
 }
 
 const listingKinds = { "has-room": "Đã có phòng", "seek-together": "Tìm người cùng thuê" } as const;
@@ -1636,8 +1591,8 @@ function listingsPage() {
   const activeFilterCount = [filters.q, filters.kind, filters.max_price, filters.listing_type].filter(Boolean).length;
   const sheetOpen = uxState.filterSheetOpen === "listings";
   return `${hdr("TÌM TRỌ VÀ Ở GHÉP", "Phòng trọ, ở ghép và sang nhượng", "Rõ tiền phòng, cọc, điện nước và danh sách mục cần hỏi trước khi xem.",
-      `<div class="connection-actions"><button type="button" class="btn btn-outline btn-sm" data-action="ux-open-qf" data-value="listings">Gợi ý 1 phút</button><a class="btn btn-outline btn-sm" href="#contract-scan" data-page="contract-scan">Soi hợp đồng thuê trọ</a>${button("manage-listing", "Đăng tin phòng")}</div>`, "listings", "Hà Đông · Thanh Xuân · Cầu Giấy")}
-    ${smartSearchBarHtml("listings", "Gõ tự nhiên: ví dụ “phòng khép kín Mỗ Lao dưới 2tr5, có điều hòa” hoặc “sang nhượng Triều Khúc”...")}
+      `<div class="connection-actions"><a class="btn btn-outline btn-sm" href="#contract-scan" data-page="contract-scan">Soi hợp đồng thuê trọ</a>${button("manage-listing", "Đăng tin phòng")}</div>`, "listings", "Hà Đông · Thanh Xuân · Cầu Giấy")}
+    ${smartSearchBarHtml("listings", "VD: Mỗ Lao dưới 2tr5, điều hòa...")}
     <div class="ux-chip-strip" role="group" aria-label="Lọc nhanh theo trường và nhu cầu">
       ${LISTING_QUICK_CHIPS.map((ch, idx) => {
         const active =
@@ -1707,10 +1662,14 @@ function listingsPage() {
         const est = item.estimated_monthly_total ?? item.price;
         const near = nearestUniversityForListing(item.id, item.area, item.title);
         return `<article class="panel listing-card ux-listing-card">
-          <a href="${listingLink(item.id)}" data-action="view-listing" data-id="${esc(item.id)}" class="ux-card-thumb ${item.photos?.[0] ? "" : "is-placeholder"}">
+          <a href="${listingLink(item.id)}" data-action="view-listing" data-id="${esc(item.id)}" class="ux-card-thumb ${item.photos?.[0] ? "" : "is-editorial is-listing"}">
             ${item.photos?.[0]
               ? `<img src="${esc(item.photos[0])}" alt="${esc(item.title)}" loading="lazy">`
-              : `<span class="ux-thumb-fallback" aria-hidden="true">${svg(svgPaths.home, 24)}</span>`}
+              : `<div class="ux-thumb-editorial">
+                  <span class="ux-thumb-editorial-ico" aria-hidden="true">${svg(svgPaths.home, 22)}</span>
+                  <strong>${esc(item.area)}</strong>
+                  <small>${esc(listingTypeLabels[lt])}</small>
+                </div>`}
             <span class="ux-thumb-status ${item.kind === "has-room" ? "is-open" : ""}">${listingKinds[item.kind]}</span>
           </a>
           <div class="ux-card-body">
@@ -2007,8 +1966,8 @@ function passMarketPage() {
   const activeFilterCount = [f.q, f.category, f.condition, f.max_price, f.free_only ? "1" : ""].filter(Boolean).length;
   const sheetOpen = uxState.filterSheetOpen === "pass";
   return `${hdr("CHỢ PASS ĐỒ SINH VIÊN", "Pass lại và tìm đồ phòng trọ gần bạn", "Bàn học, quạt, tủ lạnh mini, bếp từ hay đồ tặng 0đ quanh khu bạn ở — xem trực tiếp, không cọc mù.",
-      `<div class="connection-actions"><button type="button" class="btn btn-outline btn-sm" data-action="ux-open-qf" data-value="pass">Gợi ý 1 phút</button>${button("manage-pass", S.me ? "Đăng đồ pass / Tin của tôi" : "Đăng đồ pass")}</div>`, "pass", "Đồ phòng trọ gần khu bạn ở")}
-    ${smartSearchBarHtml("pass", "Gõ tự nhiên: ví dụ “tủ lạnh mini dưới 2tr Hà Đông”, “bàn học gỗ”, “đồ tặng miễn phí”...")}
+      `<div class="connection-actions">${button("manage-pass", S.me ? "Đăng đồ pass / Tin của tôi" : "Đăng đồ pass")}</div>`, "pass", "Đồ phòng trọ gần khu bạn ở")}
+    ${smartSearchBarHtml("pass", "VD: tủ lạnh mini, bàn học, 0đ...")}
     <div class="ux-chip-strip" role="group" aria-label="Lọc nhanh đồ pass">
       ${PASS_QUICK_CHIPS.map((ch, idx) => {
         const active =
@@ -2069,10 +2028,14 @@ function passMarketPage() {
           ? Math.round((1 - item.price / item.original_price) * 100)
           : 0;
         return `<article class="pass-card ux-pass-card">
-          <a href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}" class="ux-card-thumb ${item.photos?.[0] ? "" : "is-placeholder"}">
+          <a href="${passItemLink(item.id)}" data-action="view-pass" data-id="${esc(item.id)}" class="ux-card-thumb ${item.photos?.[0] ? "" : `is-editorial is-pass cat-${esc(item.category)}`}">
             ${item.photos?.[0]
               ? `<img src="${esc(item.photos[0])}" alt="${esc(item.title)}" loading="lazy">`
-              : `<span class="ux-thumb-fallback" aria-hidden="true">${svg(svgPaths.passBag, 24)}</span>`}
+              : `<div class="ux-thumb-editorial">
+                  <span class="ux-thumb-editorial-ico" aria-hidden="true">${svg(svgPaths.passBag, 22)}</span>
+                  <strong>${esc(passCategoryLabels[item.category].split(" (")[0])}</strong>
+                  <small>${esc(item.area)}</small>
+                </div>`}
             <span class="ux-thumb-status ${item.status === "reserved" ? "is-warn" : isFree ? "is-open" : ""}">${item.status === "reserved" ? "Giữ gạch" : isFree ? "Tặng 0đ" : esc(passConditionLabels[item.condition])}</span>
           </a>
           <div class="ux-card-body">
@@ -2652,7 +2615,7 @@ function scoreBreakdown(m: Match["match"]) {
     .join("")}
     <div class="breakdown-meter-head"><span>Trường · ${schoolLabel}</span><strong>${points(school)}</strong></div>
     <div class="breakdown-meter-head"><span>Quê quán · ${hometownLabel}</span><strong>${points(m.parts.hometown)}</strong></div>
-    <p class="fsmall muted">Điểm xếp hạng gồm 90 điểm từ 5 nhóm tiêu chí trên (kể cả Tình huống sống chung tối đa 14 điểm) và tối đa +6/-4 điểm từ trường, quê quán.</p>
+    <p class="fsmall muted">Điểm tổng hợp gồm 90 điểm từ 5 nhóm tiêu chí trên và tối đa +6/-4 điểm từ trường học, quê quán. Nếu bạn hoặc họ để trống trường/quê quán, phần cộng này mặc định là 0 điểm (không trừ điểm).</p>
   </div>`;
 }
 function inlineMatchCue(p: Match): string {
@@ -2691,18 +2654,18 @@ function personCard(p: Match) {
   const m = p.match;
   const selected = S.compareIds.has(p.id);
   const compare = S.page === "discover" || S.page === "saved"
-    ? button("toggle-comparison", selected ? "✓ Đã chọn" : "So sánh", "btn btn-ghost btn-sm",
+    ? button("toggle-comparison", selected ? "✓ Đang so" : "So sánh", "btn btn-ghost btn-sm",
         `data-id="${esc(p.id)}" aria-pressed="${selected}" aria-label="${selected ? "Bỏ chọn" : "So sánh"} ${esc(p.name)}"`)
     : "";
   const noQuota = S.me.limits.remaining <= 0;
   const primaryAction = m.eligible
     ? button(
         "send-invite",
-        `${svg(svgPaths.send, 13)} ${noQuota ? "Hết lượt" : "Gửi mời"}`,
+        `${svg(svgPaths.send, 13)} ${noQuota ? "Hết lượt" : "Gửi lời mời"}`,
         "btn btn-primary btn-sm btn-invite",
         `data-id="${p.id}" ${noQuota ? 'disabled title="Bạn đã sử dụng hết lượt kết nối hiện có"' : ""}`,
       )
-    : `<span class="chip declined person-ineligible-chip">Chưa phù hợp</span>`;
+    : `<span class="chip declined person-ineligible-chip">Chưa khớp điều kiện</span>`;
   const ls = p.lifestyle;
   const lsTone = !ls?.compared
     ? "neutral"
@@ -2711,17 +2674,8 @@ function personCard(p: Match) {
       : ls.aligned === 0
         ? "warn"
         : "mixed";
-  const lsIcon =
-    lsTone === "good"
-      ? svg(svgPaths.checkCircle, 12)
-      : lsTone === "warn"
-        ? svg(svgPaths.alert, 12)
-        : svg(svgPaths.info, 12);
-  const moveHtml =
-    p.move_days === 0
-      ? '<span class="person-fact-live"><span class="live-dot"></span>Chuyển ngay</span>'
-      : `<span>Chuyển sau ${p.move_days} ngày</span>`;
-  const budgetShort = `${(p.budget_min / 1000).toFixed(p.budget_min % 1000 === 0 ? 0 : 1)}–${(p.budget_max / 1000).toFixed(p.budget_max % 1000 === 0 ? 0 : 1)} tr/tháng`;
+  const moveText = p.move_days === 0 ? "Chuyển ngay" : `Vào sau ${p.move_days} ngày`;
+  const budgetShort = `${(p.budget_min / 1000).toFixed(p.budget_min % 1000 === 0 ? 0 : 1)}–${(p.budget_max / 1000).toFixed(p.budget_max % 1000 === 0 ? 0 : 1)} tr`;
   return `<article class="person-card">
     <div class="person-topline">
       ${avatar(p.name, Number(p.age) % 2 === 0 ? "blue" : "pink")}
@@ -2731,70 +2685,81 @@ function personCard(p: Match) {
       </div>
       ${scoreRingSvg(m.score, p.id)}
     </div>
-    <div class="mutual-fit-strip">
-      <div class="mutual-fit-item" title="Mức độ thói quen của họ nằm trong ranh giới bạn chấp nhận"><div class="mutual-fit-label"><span>Họ hợp bạn</span><strong>${m.you_accept}%</strong></div><div class="mini-meter"><span style="width:${m.you_accept}%"></span></div></div>
-      <div class="mutual-fit-item" title="Mức độ thói quen của bạn nằm trong ranh giới họ chấp nhận"><div class="mutual-fit-label"><span>Bạn hợp họ</span><strong>${m.other_accept}%</strong></div><div class="mini-meter"><span style="width:${m.other_accept}%"></span></div></div>
+    <div class="mutual-fit-strip" title="Điểm tổng hợp ${m.score}/100 kết hợp thói quen hai chiều với ngân sách, ngày chuyển, tình huống sống chung và trường/quê quán">
+      <div class="mutual-fit-item"><div class="mutual-fit-label"><span>Họ hợp bạn</span><strong>${m.you_accept}%</strong></div><div class="mini-meter"><span style="width:${m.you_accept}%"></span></div></div>
+      <div class="mutual-fit-item"><div class="mutual-fit-label"><span>Bạn hợp họ</span><strong>${m.other_accept}%</strong></div><div class="mini-meter"><span style="width:${m.other_accept}%"></span></div></div>
     </div>
     <div class="person-meta-row">
-      <span class="person-fact-budget" title="${money(p.budget_min * 1000)}–${money(p.budget_max * 1000)}/tháng">${budgetShort}</span>
+      <span class="person-fact-budget" title="${money(p.budget_min * 1000)}–${money(p.budget_max * 1000)}/tháng">${budgetShort}/tháng</span>
       <span class="meta-sep" aria-hidden="true">·</span>
-      ${moveHtml}
-      ${p.hometown ? `<span class="meta-sep" aria-hidden="true">·</span><span>Quê ${esc(p.hometown)}</span>` : ""}
+      <span class="${p.move_days === 0 ? "person-fact-live" : ""}">${p.move_days === 0 ? '<span class="live-dot"></span>' : ""}${moveText}</span>
+      ${ls?.compared ? `<span class="meta-sep" aria-hidden="true">·</span><span class="person-ls-tag is-${lsTone}">${esc(lifestyleSummary(p))}</span>` : ""}
     </div>
-    <div class="person-lifestyle-row">
-      <span class="lifestyle-pill is-${lsTone}">${lsIcon} ${esc(lifestyleSummary(p))}</span>
-    </div>
-    <div class="bio">${esc(p.bio || "Người dùng đang tìm bạn ở ghép.")}</div>
+    <div class="bio">${esc(p.bio || "Đang tìm bạn ở ghép hợp nếp sống.")}</div>
     ${m.eligible ? inlineMatchCue(p) : `<div class="ineligible-reasons">Chưa khớp: ${esc(m.reasons.join(" · "))}</div>`}
     <div class="person-actions">
-      <div class="person-actions-secondary">${compare}${button("view-person", "Chi tiết", "btn btn-ghost btn-sm", `data-id="${p.id}"`)}${button(p.saved ? "unsave-profile" : "save-profile", `${svg(p.saved ? svgPaths.bookmarkFilled : svgPaths.bookmark, 14)} ${p.saved ? "Đã lưu" : "Lưu"}`, `btn btn-ghost btn-sm ${p.saved ? "is-saved" : ""}`, `data-id="${esc(p.id)}"`)}<button type="button" class="card-menu-btn" data-action="block-user" data-id="${p.id}" title="Chặn hoặc báo cáo" aria-label="Chặn hoặc báo cáo">${svg(svgPaths.more, 16)}</button></div>
+      <div class="person-actions-secondary">
+        ${button("view-person", "Chi tiết", "btn btn-outline btn-sm", `data-id="${p.id}"`)}
+        ${button(p.saved ? "unsave-profile" : "save-profile", svg(p.saved ? svgPaths.bookmarkFilled : svgPaths.bookmark, 15), `btn btn-ghost btn-sm person-icon-btn ${p.saved ? "is-saved" : ""}`, `data-id="${esc(p.id)}" aria-label="${p.saved ? "Bỏ lưu" : "Lưu hồ sơ"} ${esc(p.name)}" title="${p.saved ? "Đã lưu" : "Lưu hồ sơ"}"`)}
+        ${compare}
+      </div>
       <div class="person-actions-primary">${primaryAction}</div>
     </div>
   </article>`;
 }
 function discoverEmpty() {
   const filtered = S.area || S.search || S.hometownFilter || S.maxBudget || S.verifiedOnly;
-  return dataEmpty(
-    svg(svgPaths.search, 24),
-    filtered ? "Không có hồ sơ theo bộ lọc này" : "Chưa tìm thấy người phù hợp",
-    filtered
-      ? "Bỏ bộ lọc để xem lại danh sách đầy đủ."
+  return visualEmpty({
+    image: "/static/media/bg-morning-apartment.webp",
+    badge: filtered ? "Thử mở rộng bộ lọc" : "Gợi ý tìm bạn ở ghép",
+    title: filtered ? "Chưa có hồ sơ khớp bộ lọc này" : "Chưa tìm thấy bạn ở ghép đủ điều kiện",
+    desc: filtered
+      ? "Xóa bớt bộ lọc khu vực hoặc ngân sách để xem đầy đủ những bạn đang tìm phòng quanh bạn."
       : S.showOther
-        ? "Hiện chưa có hồ sơ nào đang hiển thị. Bạn có thể quay lại sau hoặc mời một người bạn."
-        : "Bạn có thể xem các hồ sơ khác cùng lý do hai bên chưa đủ điều kiện kết nối.",
-    filtered
-      ? button("reset-filters", "Xóa bộ lọc", "btn btn-outline")
+        ? "Hiện chưa có thêm hồ sơ đang bật hiển thị. Bạn có thể quay lại sau hoặc mời thêm bạn bè."
+        : "Thử xem các hồ sơ khác cùng lý do hai bên chưa khớp để dễ quyết định hơn.",
+    pills: ["So khớp hai chiều", "Thấy rõ điểm cần bàn"],
+    actions: filtered
+      ? button("reset-filters", "Xóa bộ lọc", "btn btn-primary")
       : S.showOther
-        ? '<button type="button" class="btn btn-outline" data-page="referral">Mời bạn bè</button>'
-        : button("show-other-profiles", "Xem hồ sơ khác", "btn btn-outline"),
-  );
+        ? '<button type="button" class="btn btn-primary" data-page="referral">Mời bạn bè</button>'
+        : button("show-other-profiles", "Xem hồ sơ khác", "btn btn-primary"),
+  });
 }
 function discoverPage() {
   let d = S.discover;
   if (!S.me.profile.profile_complete)
-    return `${hdr("KHÁM PHÁ", "Tìm người ở ghép", "Hoàn thành hồ sơ để bắt đầu.", "", "discover", "Đối chiếu nếp sống hai chiều")}${visualEmpty({
+    return `${hdr("KHÁM PHÁ", "Tìm bạn ở ghép", "Hoàn thiện hồ sơ 6 bước để mở gợi ý hai chiều.", "")}${visualEmpty({
       image: "/static/media/hero-morning.webp",
-      badge: "Chỉ mất khoảng 2 phút",
+      badge: "6 bước gọn gàng",
       title: "Hoàn thiện hồ sơ để mở gợi ý ghép đôi hai chiều",
-      desc: "Điền nhanh giờ ngủ, mức độ dọn dẹp, điều hòa và ngân sách để hệ thống tìm bạn cùng phòng hợp nếp nhất.",
+      desc: "Chọn giờ ngủ, mức độ dọn dẹp, điều hòa và ngân sách để hệ thống tìm bạn cùng phòng hợp nếp nhất.",
       pills: ["So khớp 2 chiều", "Biết điểm lệch trước khi ở", "Ẩn hoặc bật hồ sơ bất cứ lúc nào"],
       actions: button("go-profile", "Hoàn thiện hồ sơ ngay"),
     })}`;
   const activeFilterCount = [S.area, S.search, S.hometownFilter, S.maxBudget ? String(S.maxBudget) : "", S.verifiedOnly ? "1" : ""].filter(Boolean).length;
   const sheetOpen = uxState.filterSheetOpen === "discover";
-  return `${hdr("KHÁM PHÁ", "Tìm bạn ở ghép hợp nhịp", "Gợi ý những bạn đang tìm phòng trong 72 giờ qua phù hợp với lịch sinh hoạt của bạn.", `<div class="connection-actions"><button type="button" class="btn btn-outline btn-sm" data-action="ux-open-qf" data-value="discover">Gợi ý 1 phút</button>${button("go-saved", `${svg(svgPaths.bookmark, 15)} Hồ sơ đã lưu`, "btn btn-outline")}</div>`, "discover", "Đối chiếu nếp sống hai chiều")}
-    ${smartSearchBarHtml("discover", "Gõ tự nhiên: ví dụ “Hà Đông dưới 2tr5 đã xác minh” hoặc “PTIT Cầu Giấy”...")}
-    <div class="ux-chip-strip" role="group" aria-label="Lọc nhanh bạn ở ghép">
-      ${DISCOVER_QUICK_CHIPS.map((ch, idx) => {
-        const active =
-          (ch.area && S.area === ch.area) ||
-          (ch.query && S.search.toLowerCase() === ch.query.toLowerCase()) ||
-          (ch.maxPrice && String(S.maxBudget || "") === ch.maxPrice);
-        return `<button type="button" class="ux-chip-btn ${active ? "is-active" : ""}" data-action="ux-discover-chip" data-id="${idx}">${esc(ch.label)}</button>`;
-      }).join("")}
-    </div>
-    <div class="ux-mobile-filter-bar">
-      <button type="button" class="btn btn-outline btn-sm" data-action="ux-open-sheet" data-id="discover">${svg(svgPaths.filter, 14)} Bộ lọc hồ sơ${activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
+  return `<section class="discover-head-bar">
+      <div class="discover-head-title">
+        <h1>Tìm bạn ở ghép</h1>
+        <span class="discover-count-pill tabular">${d ? `${d.total} hồ sơ phù hợp` : "Đang tải…"}</span>
+      </div>
+      <div class="discover-head-actions">
+        ${button("go-saved", `${svg(svgPaths.bookmark, 14)} Đã lưu`, "btn btn-outline btn-sm")}
+        <button type="button" class="btn btn-outline btn-sm ux-mobile-filter-btn" data-action="ux-open-sheet" data-id="discover">${svg(svgPaths.filter, 14)} Lọc${activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
+      </div>
+    </section>
+    <div class="discover-utility-bar">
+      ${smartSearchBarHtml("discover", "VD: Hà Đông dưới 2tr5, PTIT...")}
+      <div class="ux-chip-strip" role="group" aria-label="Lọc nhanh bạn ở ghép">
+        ${DISCOVER_QUICK_CHIPS.map((ch, idx) => {
+          const active =
+            (ch.area && S.area === ch.area) ||
+            (ch.query && S.search.toLowerCase() === ch.query.toLowerCase()) ||
+            (ch.maxPrice && String(S.maxBudget || "") === ch.maxPrice);
+          return `<button type="button" class="ux-chip-btn ${active ? "is-active" : ""}" data-action="ux-discover-chip" data-id="${idx}">${esc(ch.label)}</button>`;
+        }).join("")}
+      </div>
     </div>
     ${sheetOpen ? `<div class="ux-sheet-scrim" data-action="ux-close-sheet"></div>` : ""}
     <div class="ux-filter-sheet ${sheetOpen ? "is-open" : ""}">
@@ -2812,7 +2777,7 @@ function discoverPage() {
       <div class="filter-toggle-row"><label class="filter-check"><input type="checkbox" name="show_other" ${S.showOther ? "checked" : ""}><span>Hiện cả hồ sơ chưa khớp hết điều kiện</span></label><label class="filter-check"><input type="checkbox" name="verified" ${S.verifiedOnly ? "checked" : ""}><span>Chỉ hiện sinh viên đã xác minh</span></label></div></form></div>
     </div>
     ${whatIfBarHtml(d?.what_if)}
-    <div class="sectionline"><h2>Gợi ý cho bạn</h2><small class="muted">${d ? `${d.total} hồ sơ` : "Đang tải…"}</small></div>${comparisonBar()}${!d ? skeletonCards(4) : d.profiles.length ? `<div class="card-grid">${d.profiles.map(personCard).join("")}</div>` : discoverEmpty()}`;
+    ${comparisonBar()}${!d ? skeletonCards(4) : d.profiles.length ? `<div class="card-grid discover-cards-grid">${d.profiles.map(personCard).join("")}</div>` : discoverEmpty()}`;
 }
 
 function aiBadgeAndStyle(fieldKey: string) {
@@ -3078,151 +3043,236 @@ function currentAdaptiveFlow(): AdaptiveCard[] {
   return buildAdaptiveFlow(p || {}, S.lifestyleDraft);
 }
 
+const SETUP_CHAPTERS: ReadonlyArray<{
+  id: string;
+  label: string;
+  title: string;
+  subtitle: string;
+  codes: readonly string[];
+}> = [
+  { id: "basics", label: "Cơ bản", title: "Khu vực, ngân sách và thời điểm", subtitle: "Chọn nhanh để hệ thống lọc đúng bạn cùng khu và tầm giá.", codes: ["0"] },
+  { id: "sleep_noise", label: "Giờ ngủ", title: "Giờ ngủ và tiếng ồn", subtitle: "Chọn nhịp sinh hoạt của bạn để tránh lệch giờ nghỉ mỗi tối.", codes: ["A", "E"] },
+  { id: "space_clean", label: "Bếp và WC", title: "Bếp, dọn dẹp, điều hòa và WC", subtitle: "Các câu phụ tự gọn lại nếu bạn ít nấu ăn hoặc ít dùng điều hòa.", codes: ["H", "B", "J", "F"] },
+  { id: "guests_pets", label: "Khách và thú", title: "Khách, thú cưng và ranh giới", subtitle: "Nói rõ dị ứng, khách ghé phòng và điều kiện bắt buộc ngay từ đầu.", codes: ["C", "D"] },
+  { id: "living", label: "Chung sống", title: "Chia sẻ, tiền nong và giao tiếp", subtitle: "Thống nhất cách chia đồ, hóa đơn và góp ý khi sống cùng nhau.", codes: ["G", "I", "K", "L"] },
+  { id: "review", label: "Hoàn tất", title: "Xem trước hồ sơ và bắt đầu tìm bạn", subtitle: "Kiểm tra thẻ hồ sơ của bạn trước khi mở danh sách phù hợp.", codes: ["✓"] },
+];
+
+const SETUP_BUDGET_PRESETS: ReadonlyArray<{ label: string; min: number; max: number }> = [
+  { label: "Dưới 2tr", min: 1000, max: 2000 },
+  { label: "2 – 3tr", min: 2000, max: 3000 },
+  { label: "3 – 4,5tr", min: 3000, max: 4500 },
+  { label: "Trên 4,5tr", min: 4500, max: 7000 },
+];
+
+const SETUP_MOVE_PRESETS: ReadonlyArray<{ label: string; days: number }> = [
+  { label: "Chuyển ngay", days: 0 },
+  { label: "Trong 2 tuần", days: 14 },
+  { label: "Trong 1 tháng", days: 30 },
+  { label: "Chưa gấp", days: 60 },
+];
+
+let lastSetupStepRendered = -1;
+let setupExactBudgetOpen = false;
+
+function resolveHashPage(rawHash: string): Page | null {
+  const key = rawHash.trim().toLowerCase();
+  if (!key) return null;
+  if (key === "household") return "house";
+  return Object.hasOwn(titlemap, key) ? (key as Page) : null;
+}
+
+function setupBudgetText(minK: number, maxK: number): string {
+  const fmt = (k: number) => {
+    const tr = k / 1000;
+    return Number.isInteger(tr) ? String(tr) : tr.toFixed(1).replace(".", ",");
+  };
+  return `${fmt(minK)} – ${fmt(maxK)} triệu/tháng`;
+}
+
+function setupChapterIndexForCode(code: string): number {
+  const found = SETUP_CHAPTERS.findIndex((ch) => ch.codes.includes(code));
+  return found >= 0 ? found : 0;
+}
+
 function setupPage() {
   const p = S.profileDraft || S.me.profile;
   const flow = currentAdaptiveFlow();
-  const maxIdx = Math.max(0, flow.length - 1);
-  const idx = Math.max(0, Math.min(S.setupStep, maxIdx));
+  const maxStep = SETUP_CHAPTERS.length - 1;
+  const idx = Math.max(0, Math.min(S.setupStep, maxStep));
   if (idx !== S.setupStep) S.setupStep = idx;
-  const card = flow[idx];
-  const progressPct = Math.round(((idx + 1) / flow.length) * 100);
+  const chapter = SETUP_CHAPTERS[idx];
+  const entering = lastSetupStepRendered !== idx;
+  lastSetupStepRendered = idx;
+  const progressPct = Math.round(((idx + 1) / SETUP_CHAPTERS.length) * 100);
 
   const field = (label: string, name: string, attrs: string, value: string | number) =>
     `<label class="field"><span>${label}</span><input name="${name}" ${attrs} value="${esc(value)}"></label>`;
   const choice = (name: string, value: string, options: string[]) =>
     `<select name="${name}">${options.map((option) => `<option ${option === value ? "selected" : ""}>${esc(option)}</option>`).join("")}</select>`;
 
-  const stages: Array<{ label: string; firstIdx: number; lastIdx: number }> = (
-    [
-      { label: "Cơ bản", codes: new Set(["0"]) },
-      { label: "Giờ ngủ và tiếng ồn", codes: new Set(["A", "E"]) },
-      { label: "Bếp và WC", codes: new Set(["H", "B", "J", "F"]) },
-      { label: "Khách và thú cưng", codes: new Set(["C", "D"]) },
-      { label: "Chung sống", codes: new Set(["G", "I", "K", "L"]) },
-      { label: "Tổng kết", codes: new Set(["✓"]) },
-    ] as Array<{ label: string; codes: Set<string> }>
-  )
-    .map((st) => {
-      const indices = flow
-        .map((c, i) => (st.codes.has(c.groupCode) ? i : -1))
-        .filter((i) => i >= 0);
-      return {
-        label: st.label,
-        firstIdx: indices[0] ?? -1,
-        lastIdx: indices[indices.length - 1] ?? -1,
-      };
-    })
-    .filter((st) => st.firstIdx >= 0);
-
-  const stagePillsHtml = `<div class="adaptive-stage-pills" aria-label="Tiến độ các phần">
-    ${stages
-      .map((st) => {
-        const isCurrent = idx >= st.firstIdx && idx <= st.lastIdx;
-        const isDone = idx > st.lastIdx;
-        return `<button type="button" class="adaptive-stage-pill ${isCurrent ? "is-current" : isDone ? "is-done" : ""}" data-action="adaptive-jump" data-status="${st.firstIdx}">${isDone ? `<span aria-hidden="true">✓ </span>` : ""}${esc(st.label)}</button>`;
-      })
-      .join("")}
+  const stagePillsHtml = `<div class="adaptive-stage-pills" role="navigation" aria-label="Tiến độ các phần">
+    ${SETUP_CHAPTERS.map((ch, ci) => {
+      const isCurrent = ci === idx;
+      const isDone = ci < idx;
+      return `<button type="button" class="adaptive-stage-pill ${isCurrent ? "is-current" : isDone ? "is-done" : ""}" data-action="adaptive-jump" data-status="${ci}" ${isCurrent ? 'aria-current="step"' : ""}>${isDone ? `<span aria-hidden="true">✓ </span>` : ""}${esc(ch.label)}</button>`;
+    }).join("")}
   </div>`;
 
+  const chapterCards = flow.filter((c) => chapter.codes.includes(c.groupCode));
   let bodyHtml = "";
-  let headingText = cleanSectionTitle(card.sectionTitle);
-  let subText = "";
-  let showContinue = true;
-  let continueLabel = "Tiếp theo →";
-  let disableContinue = false;
-  let showSkip = false;
-  let pickedScenario = 0;
+  let continueLabel = "Tiếp tục →";
+  let chapterStatusNote = "";
 
-  if (card.kind === "basics") {
-    headingText = "Thông tin cơ bản";
-    subText = "";
-    bodyHtml = `<details class="adaptive-paste-details">
-        <summary>Có sẵn tin tìm bạn ở ghép trên Facebook/Zalo? Dán để tự điền nhanh</summary>
-        <div style="margin-top:12px">${aiExtractPanel()}</div>
-      </details>
-      <div class="setup-fields">
-        ${field("Tên hiển thị", "name", 'required minlength="2" maxlength="60" autocomplete="nickname"', p.name)}
-        ${field("Tuổi", "age", 'required type="number" min="18" max="80"', p.age || "")}
-        <label class="field"><span>Khu vực tìm phòng${aiBadgeAndStyle("area").chip}</span>${choice("area", p.area, supportedAreas)}</label>
-        ${schoolField(p.school)}
-        ${hometownField(p.hometown)}
-        ${field("Ngân sách từ (nghìn đồng/tháng)", "budget_min", 'required type="number" min="300" max="30000"', p.budget_min)}
-        ${field("Ngân sách đến (nghìn đồng/tháng)", "budget_max", 'required type="number" min="300" max="30000"', p.budget_max)}
-        ${field("Số ngày nữa bạn có thể chuyển vào", "move_days", 'required type="number" min="0" max="365"', p.move_days)}
-      </div>
-      <p class="fsmall muted" style="margin:4px 0 0">Đơn vị nghìn đồng (ví dụ 2500 = 2,5 triệu). Nhập 0 nếu chuyển ngay.</p>`;
-  } else if (card.kind === "habit_tolerance" && card.habitKey) {
-    const tr = traits.find((t) => t.k === card.habitKey)!;
-    const myVal = p.habits[tr.k] || 0;
-    headingText = tr.question;
-    subText = "";
-    const letters = ["A", "B", "C", "D", "E"];
-    bodyHtml = `<div class="adaptive-block">
-        <span class="adaptive-block-label">Bạn hiện tại</span>
-        <div class="adaptive-choice-list" role="radiogroup" aria-label="${esc(tr.name)}">
-          ${tr.options
-            .map((opt, i) => {
-              const val = i + 1;
-              const picked = myVal === val;
-              return `<button type="button" class="adaptive-choice ${picked ? "is-picked" : ""}" data-action="adaptive-pick-habit" data-id="${tr.k}" data-status="${val}" aria-pressed="${picked}">
-                <span class="adaptive-keycap">${letters[i] || val}</span>
-                <span class="adaptive-choice-label">${esc(opt)}</span>
-                <span class="adaptive-choice-tick" aria-hidden="true">${picked ? svg(svgPaths.check, 15) : ""}</span>
-              </button>`;
-            })
-            .join("")}
+  if (chapter.id === "basics") {
+    const areaCards = [
+      { name: "Hà Đông", hint: "Gần PTIT, Kiến Trúc, Mộ Lao" },
+      { name: "Thanh Xuân", hint: "Triều Khúc, ĐH Hà Nội, Nguyễn Trãi" },
+      { name: "Cầu Giấy", hint: "ĐH Quốc Gia, Duy Tân, Xuân Thủy" },
+    ];
+    bodyHtml = `<div class="setup-section">
+        <span class="adaptive-block-label">Bạn muốn tìm bạn ở ghép khu vực nào?</span>
+        <input type="hidden" name="area" value="${esc(p.area)}">
+        <div class="setup-area-grid" role="radiogroup" aria-label="Khu vực tìm phòng">
+          ${areaCards.map((a) => {
+            const active = p.area === a.name;
+            return `<button type="button" class="setup-area-card ${active ? "is-picked" : ""}" data-action="setup-pick-area" data-value="${esc(a.name)}" role="radio" aria-checked="${active}">
+              <strong>${esc(a.name)}</strong>
+              <span>${esc(a.hint)}</span>
+            </button>`;
+          }).join("")}
         </div>
       </div>
-      <div class="adaptive-block adaptive-tol-block ${myVal ? "is-ready" : ""}">
-        <span class="adaptive-block-label">Với bạn cùng phòng</span>
-        ${visualToleranceControl(p, tr.k, tr.options, true)}
-      </div>`;
-  } else if (card.kind === "scenario" && card.scenarioId) {
-    const sc = scenarios.find((s) => s.id === card.scenarioId)!;
-    pickedScenario = S.lifestyleDraft[sc.id] ?? 0;
-    const letters = ["A", "B", "C", "D", "E", "F"];
-    headingText = sc.prompt;
-    subText = "";
-    showSkip = true;
-    disableContinue = !pickedScenario;
-    continueLabel = "Tiếp theo →";
-    bodyHtml = `<div class="adaptive-choice-list" role="radiogroup" aria-label="${esc(sc.topic)}">
-      ${sc.options
-        .map((opt, i) => {
-          const val = i + 1;
-          const isPicked = pickedScenario === val;
-          return `<button type="button" class="adaptive-choice ${isPicked ? "is-picked" : ""}" data-action="adaptive-pick-scenario" data-id="${sc.id}" data-status="${val}" aria-pressed="${isPicked}">
-            <span class="adaptive-keycap">${letters[i] || val}</span>
-            <span class="adaptive-choice-label">${esc(opt)}</span>
-            <span class="adaptive-choice-tick" aria-hidden="true">${isPicked ? svg(svgPaths.check, 15) : ""}</span>
-          </button>`;
-        })
-        .join("")}
-    </div>`;
+
+      <div class="setup-section">
+        <div class="setup-label-row">
+          <span class="adaptive-block-label">Ngân sách mỗi tháng</span>
+          <strong class="setup-live-value tabular">${esc(setupBudgetText(p.budget_min, p.budget_max))}</strong>
+        </div>
+        <div class="setup-preset-row" role="group" aria-label="Mốc ngân sách">
+          ${SETUP_BUDGET_PRESETS.map((b) => {
+            const active = p.budget_min === b.min && p.budget_max === b.max;
+            return `<button type="button" class="setup-preset-pill ${active ? "is-active" : ""}" data-action="setup-budget-preset" data-id="${b.min}" data-status="${b.max}" aria-pressed="${active}">${esc(b.label)}</button>`;
+          }).join("")}
+        </div>
+        <details class="setup-inline-details" data-setup-budget-details ${setupExactBudgetOpen ? "open" : ""}>
+          <summary>Chỉnh con số cụ thể</summary>
+          <div class="setup-fields" style="margin-top:10px">
+            ${field("Từ (nghìn đồng/tháng)", "budget_min", 'required type="number" min="300" max="30000" step="100"', p.budget_min)}
+            ${field("Đến (nghìn đồng/tháng)", "budget_max", 'required type="number" min="300" max="30000" step="100"', p.budget_max)}
+          </div>
+          <p class="fsmall muted" style="margin:6px 0 0">Ví dụ: 2500 tương đương 2,5 triệu đồng/tháng.</p>
+        </details>
+      </div>
+
+      <div class="setup-section">
+        <div class="setup-label-row">
+          <span class="adaptive-block-label">Thời điểm dự kiến chuyển vào</span>
+          <strong class="setup-live-value">${p.move_days === 0 ? "Chuyển ngay" : `Khoảng ${p.move_days} ngày nữa`}</strong>
+        </div>
+        <input type="hidden" name="move_days" value="${p.move_days}">
+        <div class="setup-preset-row" role="group" aria-label="Thời điểm chuyển vào">
+          ${SETUP_MOVE_PRESETS.map((m) => {
+            const active = p.move_days === m.days;
+            return `<button type="button" class="setup-preset-pill ${active ? "is-active" : ""}" data-action="setup-move-preset" data-status="${m.days}" aria-pressed="${active}">${esc(m.label)}</button>`;
+          }).join("")}
+        </div>
+      </div>
+
+      <div class="setup-section">
+        <span class="adaptive-block-label">Thông tin ngắn về bạn</span>
+        <div class="setup-fields">
+          ${field("Tuổi", "age", 'required type="number" min="18" max="80" placeholder="Ví dụ: 20"', p.age || "")}
+          ${schoolField(p.school)}
+          ${field("Tên hiển thị", "name", 'required minlength="2" maxlength="60" autocomplete="nickname"', p.name)}
+          ${hometownField(p.hometown)}
+          <label class="field"><span>Giới tính (giúp lọc đúng ưu tiên)</span>${choice("gender", p.gender, ["Không công khai", "Nam", "Nữ", "Khác"])}</label>
+          <label class="field"><span>Ưu tiên bạn cùng phòng</span>${choice("preferred_gender", p.preferred_gender, ["Không quan trọng", "Nam", "Nữ", "Khác"])}</label>
+        </div>
+      </div>
+
+      <details class="adaptive-paste-details" style="margin:8px 0 0">
+        <summary>Có sẵn bài đăng tìm bạn trên Facebook/Zalo? Dán để tự điền</summary>
+        <div style="margin-top:12px">${aiExtractPanel()}</div>
+      </details>`;
+  } else if (chapter.id !== "review") {
+    const habitAnswered = chapterCards.filter((c) => c.kind === "habit_tolerance" && c.habitKey && p.habits[c.habitKey] > 0).length;
+    const scenarioAnswered = chapterCards.filter((c) => c.kind === "scenario" && c.scenarioId && (S.lifestyleDraft[c.scenarioId] ?? 0) > 0).length;
+    const answeredTotal = habitAnswered + scenarioAnswered;
+    chapterStatusNote = `${answeredTotal}/${chapterCards.length} mục đã chọn`;
+
+    const questionsHtml = chapterCards
+      .map((card) => {
+        if (card.kind === "habit_tolerance" && card.habitKey) {
+          const tr = traits.find((t) => t.k === card.habitKey)!;
+          const myVal = p.habits[tr.k] || 0;
+          return `<div class="setup-q-block is-habit ${myVal ? "is-answered" : ""}" data-q-id="${esc(card.id)}">
+            <div class="setup-q-head">
+              <strong>${esc(tr.question)}</strong>
+              <span class="setup-q-req">Quan trọng</span>
+            </div>
+            <div class="setup-chip-options" role="radiogroup" aria-label="${esc(tr.name)}">
+              ${tr.options.map((opt, i) => {
+                const val = i + 1;
+                const picked = myVal === val;
+                return `<button type="button" class="setup-option-chip ${picked ? "is-picked" : ""}" data-action="adaptive-pick-habit" data-id="${tr.k}" data-status="${val}" aria-pressed="${picked}">${esc(opt)}</button>`;
+              }).join("")}
+            </div>
+            ${myVal ? `<div class="setup-tol-inline">
+              <span class="setup-tol-label">Với bạn cùng phòng:</span>
+              ${visualToleranceControl(p, tr.k, tr.options, true)}
+            </div>` : ""}
+          </div>`;
+        }
+        if (card.kind === "scenario" && card.scenarioId) {
+          const sc = scenarios.find((s) => s.id === card.scenarioId)!;
+          const pickedScenario = S.lifestyleDraft[sc.id] ?? 0;
+          return `<div class="setup-q-block ${pickedScenario ? "is-answered" : ""}" data-q-id="${esc(card.id)}">
+            <div class="setup-q-head">
+              <strong>${esc(sc.prompt)}</strong>
+              ${pickedScenario ? `<span class="setup-q-done">✓</span>` : ""}
+            </div>
+            <div class="setup-chip-options" role="radiogroup" aria-label="${esc(sc.topic)}">
+              ${sc.options.map((opt, i) => {
+                const val = i + 1;
+                const isPicked = pickedScenario === val;
+                return `<button type="button" class="setup-option-chip ${isPicked ? "is-picked" : ""}" data-action="adaptive-pick-scenario" data-id="${sc.id}" data-status="${val}" aria-pressed="${isPicked}">${esc(opt)}</button>`;
+              }).join("")}
+            </div>
+          </div>`;
+        }
+        return "";
+      })
+      .join("");
+
+    const dealbreakerHtml = chapter.id === "guests_pets"
+      ? `<fieldset class="setup-checks setup-chapter-checks">
+          <legend>Điều kiện bắt buộc khi ghép</legend>
+          ${([
+            ["smoking", "Tôi có hút thuốc"],
+            ["no_smoking", "Không ở cùng người hút thuốc"],
+            ["pets", "Tôi đang nuôi thú cưng"],
+            ["no_pets", "Không ở cùng thú cưng"],
+          ] as const)
+            .map(([key, label]) => `<label><input type="checkbox" name="${key}" ${p[key] ? "checked" : ""}> ${label}</label>`)
+            .join("")}
+        </fieldset>`
+      : "";
+
+    bodyHtml = `<div class="setup-chapter-list">${questionsHtml}</div>${dealbreakerHtml}`;
   } else {
-    headingText = "Kiểm tra lại hồ sơ";
-    subText = "";
-    continueLabel = S.busy ? "Đang lưu…" : S.setupRecheck ? "Lưu cập nhật hồ sơ" : "Lưu hồ sơ và xem gợi ý";
-    const summaryCards = flow
-      .map((c, i) => ({ c, i }))
-      .filter(({ c }) => c.kind === "habit_tolerance" || c.kind === "scenario")
-      .map(({ c, i }) => {
+    continueLabel = S.busy ? "Đang lưu…" : S.setupRecheck ? "Lưu cập nhật hồ sơ" : "Lưu hồ sơ và xem bạn hợp nhịp →";
+    const lifestyleAnswered = scenarios.filter((sc) => (S.lifestyleDraft[sc.id] ?? 0) > 0).length;
+    const summaryItems = flow
+      .filter((c) => c.kind === "habit_tolerance" || c.kind === "scenario")
+      .map((c) => {
+        const jumpIdx = setupChapterIndexForCode(c.groupCode);
         if (c.kind === "habit_tolerance" && c.habitKey) {
           const tr = traits.find((t) => t.k === c.habitKey)!;
-          const [s, e] = p.tolerances[tr.k];
           const myText = tr.options[(p.habits[tr.k] || 1) - 1] || "Chưa chọn";
-          const validTol = s >= 1 && e >= s && e <= tr.options.length;
-          const tolText = !validTol
-            ? ""
-            : s === 1 && e === tr.options.length
-              ? "Thoải mái mọi mức"
-              : s === e
-                ? tr.options[s - 1]
-                : `Từ “${tr.options[s - 1]}” đến “${tr.options[e - 1]}”`;
           return `<div class="adaptive-rev-item">
-            <div class="adaptive-rev-top"><span>${esc(tr.name)}</span><button type="button" class="adaptive-rev-edit" data-action="adaptive-jump" data-status="${i}">Sửa</button></div>
+            <div class="adaptive-rev-top"><span>${esc(tr.name)}</span><button type="button" class="adaptive-rev-edit" data-action="adaptive-jump" data-status="${jumpIdx}">Sửa</button></div>
             <div class="adaptive-rev-val">${esc(myText)}</div>
-            ${tolText ? `<div class="adaptive-rev-sub">Với bạn cùng phòng: ${esc(tolText)}</div>` : ""}
           </div>`;
         }
         const sc = scenarios.find((s) => s.id === c.scenarioId);
@@ -3230,42 +3280,62 @@ function setupPage() {
         const val = S.lifestyleDraft[sc.id];
         if (!val) return "";
         return `<div class="adaptive-rev-item">
-          <div class="adaptive-rev-top"><span>${esc(sc.topic)}</span><button type="button" class="adaptive-rev-edit" data-action="adaptive-jump" data-status="${i}">Sửa</button></div>
+          <div class="adaptive-rev-top"><span>${esc(sc.topic)}</span><button type="button" class="adaptive-rev-edit" data-action="adaptive-jump" data-status="${jumpIdx}">Sửa</button></div>
           <div class="adaptive-rev-val">${esc(sc.options[val - 1])}</div>
         </div>`;
       })
-      .filter(Boolean)
+      .filter(Boolean);
+
+    const habitChips = traits
+      .filter((tr) => p.habits[tr.k] > 0)
+      .map((tr) => `<span class="setup-preview-chip">${esc(tr.name)}: ${esc(tr.options[p.habits[tr.k] - 1])}</span>`)
       .join("");
 
-    bodyHtml = `<div class="setup-summary">
-        <strong>${esc(p.area)}</strong>
-        <span>${money(p.budget_min * 1000)}–${money(p.budget_max * 1000)}/tháng</span>
-        <span>${p.move_days === 0 ? "Có thể chuyển ngay" : `Chuyển sau khoảng ${p.move_days} ngày`}</span>
-        <button type="button" class="adaptive-rev-edit" data-action="adaptive-jump" data-status="0">Sửa</button>
+    bodyHtml = `<div class="setup-preview-card">
+        <div class="setup-preview-top">
+          ${avatar(p.name || "Bạn", (p.age || 0) % 2 === 0 ? "blue" : "pink")}
+          <div class="setup-preview-identity">
+            <strong>${esc(p.name || "Tên của bạn")}${p.age ? `, ${p.age} tuổi` : ""}</strong>
+            <span>${esc(p.school || "Thành viên")} · ${esc(p.area)}${p.hometown ? ` · Quê ${esc(p.hometown)}` : ""}</span>
+          </div>
+          <button type="button" class="adaptive-rev-edit" data-action="adaptive-jump" data-status="0">Sửa cơ bản</button>
+        </div>
+        <div class="setup-preview-meta">
+          <span class="person-fact-budget">${esc(setupBudgetText(p.budget_min, p.budget_max))}</span>
+          <span class="meta-sep" aria-hidden="true">·</span>
+          <span>${p.move_days === 0 ? "Chuyển ngay" : `Chuyển sau ${p.move_days} ngày`}</span>
+          <span class="meta-sep" aria-hidden="true">·</span>
+          <span>Đã điền ${lifestyleAnswered} chủ đề sống chung</span>
+        </div>
+        ${habitChips ? `<div class="setup-preview-chips">${habitChips}</div>` : ""}
       </div>
+
       <div id="setup-consistency-slot">${consistencyHintsHtml(p)}</div>
-      <div class="adaptive-rev-grid">${summaryCards}</div>
-      <div class="setup-fields" style="margin-top:16px">
+
+      <div class="setup-fields" style="margin-top:14px">
         <label class="field"><span>Giới tính (tùy chọn)</span>${choice("gender", p.gender, ["Không công khai", "Nam", "Nữ", "Khác"])}</label>
         <label class="field"><span>Ưu tiên bạn cùng phòng</span>${choice("preferred_gender", p.preferred_gender, ["Không quan trọng", "Nam", "Nữ", "Khác"])}</label>
       </div>
-      <label class="field"><span>Giới thiệu ngắn (tùy chọn)</span><textarea name="bio" rows="3" maxlength="600" placeholder="Điều gì giúp bạn cảm thấy thoải mái khi ở chung?">${esc(p.bio)}</textarea></label>
+      <label class="field"><span>Giới thiệu ngắn (tùy chọn)</span><textarea name="bio" rows="2" maxlength="600" placeholder="Ví dụ: Học năm 3 PTIT, thích phòng thoáng, nấu ăn nhẹ cuối tuần...">${esc(p.bio)}</textarea></label>
       <div style="margin-bottom:14px">${button("open-ai", "Gợi ý đoạn giới thiệu", "btn btn-outline btn-sm", 'data-status="bio"')}</div>
-      <fieldset class="setup-checks"><legend>Điều kiện bắt buộc khi lọc</legend>
-      ${([["smoking", "Tôi có hút thuốc"], ["no_smoking", "Tôi muốn ở cùng người không hút thuốc"], ["pets", "Tôi đang nuôi thú cưng"], ["no_pets", "Tôi muốn ở cùng người không nuôi thú cưng"]] as const)
-        .map(([key, label]) => `<label><input type="checkbox" name="${key}" ${p[key] ? "checked" : ""}> ${label}</label>`).join("")}</fieldset>
-      <label class="setup-visibility"><input type="checkbox" name="active" ${p.active ? "checked" : ""}>
-      <span><strong>Hiển thị hồ sơ để người khác tìm thấy tôi</strong><small>Bạn vẫn có thể xem gợi ý nếu bỏ chọn, và có thể đổi lại bất cứ lúc nào.</small></span></label>`;
-  }
 
-  const showSectionPill = card.kind === "habit_tolerance" || card.kind === "scenario";
+      <label class="setup-visibility"><input type="checkbox" name="active" ${p.active ? "checked" : ""}>
+        <span><strong>Hiển thị hồ sơ để người khác tìm thấy tôi</strong><small>Nên bật để bạn hợp nhịp chủ động gửi lời mời cho bạn. Bạn có thể tắt bất cứ lúc nào.</small></span>
+      </label>
+
+      <details class="setup-review-details">
+        <summary>Xem và chỉnh từng câu trả lời đã chọn (${summaryItems.length} mục)</summary>
+        <div class="adaptive-rev-grid" style="margin-top:12px">${summaryItems.join("")}</div>
+      </details>`;
+  }
 
   return `<div class="adaptive-shell">
     <div class="adaptive-header">
       <div class="adaptive-header-row">
-        <strong class="adaptive-header-title">Thiết lập hồ sơ nếp sống</strong>
+        <strong class="adaptive-header-title">Thiết lập hồ sơ tìm bạn</strong>
         <div class="adaptive-header-right">
-          <span class="adaptive-step-count tabular">Bước ${idx + 1}/${flow.length}</span>
+          ${chapterStatusNote ? `<span class="setup-chapter-badge tabular">${esc(chapterStatusNote)}</span>` : ""}
+          <span class="adaptive-step-count tabular">Bước ${idx + 1}/${SETUP_CHAPTERS.length}</span>
           ${S.setupRecheck
             ? button("exit-adaptive-flow", "← Về Hồ sơ", "btn btn-ghost btn-sm")
             : !S.me.profile.profile_complete
@@ -3276,10 +3346,9 @@ function setupPage() {
       <div class="adaptive-progress-track"><span style="width:${progressPct}%"></span></div>
       ${stagePillsHtml}
     </div>
-    <section class="adaptive-card" data-card-id="${esc(card.id)}">
-      ${showSectionPill ? `<div class="adaptive-section-pill" style="margin-bottom:6px">${esc(cleanSectionTitle(card.sectionTitle))}</div>` : ""}
-      <h1 id="setup-title" class="adaptive-question" tabindex="-1">${esc(headingText)}</h1>
-      ${subText ? `<p class="adaptive-sub">${esc(subText)}</p>` : ""}
+    <section class="adaptive-card${entering ? " is-entering" : ""}" data-chapter-id="${esc(chapter.id)}">
+      <h1 id="setup-title" class="adaptive-question">${esc(chapter.title)}</h1>
+      <p class="adaptive-sub">${esc(chapter.subtitle)}</p>
       <form id="setup-form">
         ${bodyHtml}
         ${S.setupError ? `<p class="alert danger" role="alert" style="margin-top:14px">${esc(S.setupError)}</p>` : ""}
@@ -3288,12 +3357,7 @@ function setupPage() {
             ${idx > 0 ? button("setup-back", "← Quay lại", "btn btn-outline") : ""}
           </div>
           <div class="adaptive-footer-right">
-            ${showSkip
-              ? (pickedScenario
-                ? button("adaptive-clear-scenario", "Bỏ chọn", "btn btn-ghost btn-sm")
-                : button("adaptive-skip", "Bỏ qua câu này", "btn btn-ghost"))
-              : ""}
-            ${showContinue ? `<button type="submit" class="btn btn-primary" ${S.busy || disableContinue ? "disabled" : ""}>${esc(continueLabel)}</button>` : ""}
+            <button type="submit" class="btn btn-primary" ${S.busy ? "disabled" : ""}>${esc(continueLabel)}</button>
           </div>
         </div>
       </form>
@@ -4284,7 +4348,7 @@ function housePage() {
   let hs = S.houses || [];
   const inv = S.directInvite;
   const inviteUrl = inv ? new URL(inv.url, location.origin).href : "";
-  return `${hdr("GÓC SỐNG CHUNG", "Không gian phòng của bạn", "Chia hóa đơn, thống nhất nguyên tắc sinh hoạt và check-in định kỳ để sống cùng nhau nhẹ nhàng hơn.", "", "house", "Thỏa thuận và chia chi phí")}
+  return `${hdr("NHÀ CHUNG", "Nhà chung của bạn", "Chia hóa đơn, thống nhất nguyên tắc sinh hoạt và check-in định kỳ để sống cùng nhau nhẹ nhàng hơn.", "", "house", "Thỏa thuận và chia chi phí")}
     <section class="panel" style="margin-top:16px">
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap">
         <div>
@@ -4304,10 +4368,10 @@ function housePage() {
         </div>
       </div>` : ""}
     </section>
-    <div class="sectionline"><h2>Không gian của bạn</h2></div>${hs.length ? `<div class="card-grid">${hs.map((h) => `<div class="panel"><div style="margin-bottom:12px;color:var(--brand)">${svg(svgPaths.home, 32)}</div><h3>${esc(h.name)}</h3><p class="muted fsmall">${esc(h.from_name)} và ${esc(h.to_name)}</p><p class="muted fsmall">Tạo ngày ${date(h.created)}</p>${button("view-house", "Mở Góc sống chung →", "btn btn-primary", `data-id="${h.id}"`)}</div>`).join("")}</div>` : visualEmpty({
+    <div class="sectionline"><h2>Không gian của bạn</h2></div>${hs.length ? `<div class="card-grid">${hs.map((h) => `<div class="panel"><div style="margin-bottom:12px;color:var(--brand)">${svg(svgPaths.home, 32)}</div><h3>${esc(h.name)}</h3><p class="muted fsmall">${esc(h.from_name)} và ${esc(h.to_name)}</p><p class="muted fsmall">Tạo ngày ${date(h.created)}</p>${button("view-house", "Mở Nhà chung →", "btn btn-primary", `data-id="${h.id}"`)}</div>`).join("")}</div>` : visualEmpty({
       image: "/static/media/closing-space.webp",
       badge: "Sống chung nhẹ nhàng hơn",
-      title: "Chưa có Góc sống chung nào",
+      title: "Chưa có Nhà chung nào",
       desc: "Tạo không gian sau khi kết nối hai chiều hoặc dùng ngay ô tạo link mời phía trên để đưa bạn cùng phòng hiện tại vào dùng chung.",
       pills: ["Chia hóa đơn 50/50", "Thỏa thuận ký và xuất PDF", "Check-in hòa giải định kỳ"],
       actions: button("go-inbox", "Xem kết nối"),
@@ -5306,7 +5370,7 @@ function renderAssistant() {
   const rootEl = getAssistantRoot();
   if (!rootEl) return;
 
-  if (!S.me && !isPublicListingPage(S.page) && S.publicView !== "auth") {
+  if (S.publicView === "auth" || S.page === "setup" || (!S.me && !isPublicListingPage(S.page))) {
     assistantState.isOpen = false;
     rootEl.innerHTML = "";
     return;
@@ -5567,6 +5631,7 @@ function render() {
     return;
   }
   cleanupLandingEffects();
+  if (S.page !== "setup") lastSetupStepRendered = -1;
   let content = "";
   switch (S.page) {
     case "listings":
@@ -5656,7 +5721,7 @@ async function refreshMe() {
   S.profileDraft = structuredClone(S.me.profile);
   S.lifestyleDraft = { ...S.me.lifestyle_answers };
   if (!S.me.profile.profile_complete) {
-    S.profileDraft.active = false;
+    S.profileDraft.active = true;
     S.profileDraft.age = 0;
     for (const { k } of traits) {
       S.profileDraft.habits[k] = 0;
@@ -7033,10 +7098,12 @@ async function perform(action: string, el: HTMLElement) {
       else if (val === e) next = [s, e - 1];
       else next = [val, val];
       S.profileDraft.tolerances[key] = next;
+      const sy = window.scrollY;
       if (S.page === "setup") persistSetupDraft();
       if (S.page === "setup" || S.page === "profile") {
         render();
         syncProfileProgressUi();
+        if (S.page === "setup") window.scrollTo({ top: sy, behavior: "instant" });
       }
       return;
     }
@@ -7047,9 +7114,11 @@ async function perform(action: string, el: HTMLElement) {
       if (kind === "same") S.profileDraft.tolerances[key] = [myVal, myVal];
       else if (kind === "near") S.profileDraft.tolerances[key] = [Math.max(1, myVal - 1), Math.min(5, myVal + 1)];
       else S.profileDraft.tolerances[key] = [1, 5];
+      const sy = window.scrollY;
       if (S.page === "setup") persistSetupDraft();
       render();
       syncProfileProgressUi();
+      if (S.page === "setup") window.scrollTo({ top: sy, behavior: "instant" });
       return;
     }
     if (action === "vrange-weight") {
@@ -7057,9 +7126,52 @@ async function perform(action: string, el: HTMLElement) {
       const w = Number(kind);
       if (!key || !S.profileDraft || !Number.isInteger(w) || w < 1 || w > 5) return;
       S.profileDraft.weights[key] = w;
+      const sy = window.scrollY;
       if (S.page === "setup") persistSetupDraft();
       render();
       syncProfileProgressUi();
+      if (S.page === "setup") window.scrollTo({ top: sy, behavior: "instant" });
+      return;
+    }
+    if (action === "setup-pick-area" && S.profileDraft) {
+      const nextArea = el.dataset.value || "";
+      if (!supportedAreas.includes(nextArea)) return;
+      const setup = $<HTMLFormElement>("#setup-form");
+      if (setup) copySetupFields(formValues(setup));
+      S.profileDraft.area = nextArea;
+      S.setupError = "";
+      const sy = window.scrollY;
+      persistSetupDraft();
+      render();
+      window.scrollTo({ top: sy, behavior: "instant" });
+      return;
+    }
+    if (action === "setup-budget-preset" && S.profileDraft) {
+      const minV = Number(id);
+      const maxV = Number(kind);
+      if (!Number.isFinite(minV) || !Number.isFinite(maxV) || minV > maxV) return;
+      const setup = $<HTMLFormElement>("#setup-form");
+      if (setup) copySetupFields(formValues(setup));
+      S.profileDraft.budget_min = minV;
+      S.profileDraft.budget_max = maxV;
+      S.setupError = "";
+      const sy = window.scrollY;
+      persistSetupDraft();
+      render();
+      window.scrollTo({ top: sy, behavior: "instant" });
+      return;
+    }
+    if (action === "setup-move-preset" && S.profileDraft) {
+      const days = Number(kind);
+      if (!Number.isInteger(days) || days < 0 || days > 365) return;
+      const setup = $<HTMLFormElement>("#setup-form");
+      if (setup) copySetupFields(formValues(setup));
+      S.profileDraft.move_days = days;
+      S.setupError = "";
+      const sy = window.scrollY;
+      persistSetupDraft();
+      render();
+      window.scrollTo({ top: sy, behavior: "instant" });
       return;
     }
     if (action === "adaptive-pick-habit") {
@@ -7076,52 +7188,43 @@ async function perform(action: string, el: HTMLElement) {
         S.profileDraft.no_pets = false;
       }
       S.setupError = "";
+      const sy = window.scrollY;
       persistSetupDraft();
       render();
+      window.scrollTo({ top: sy, behavior: "instant" });
       return;
     }
     if (action === "adaptive-pick-scenario") {
       const sc = scenarios.find((s) => s.id === id);
       const val = Number(kind);
       if (!sc || !S.profileDraft || !Number.isInteger(val) || val < 1 || val > sc.options.length) return;
-      S.lifestyleDraft[sc.id] = val;
-      if (sc.id === "allergy_health" && val === 2) {
-        S.profileDraft.no_pets = true;
-        S.profileDraft.pets = false;
-        S.profileDraft.tolerances.pets = [1, 1];
-        S.lifestyleDraft.pet_attitude = 5;
-        notify("Đã tự bật ranh giới không ở cùng thú cưng theo thông tin dị ứng lông.");
-      } else if (sc.id === "allergy_health" && val === 4 && !S.profileDraft.smoking) {
-        S.profileDraft.no_smoking = true;
-        notify("Đã tự gợi ý ưu tiên ở cùng người không hút thuốc theo độ nhạy mùi.");
+      if (S.lifestyleDraft[sc.id] === val) {
+        delete S.lifestyleDraft[sc.id];
+      } else {
+        S.lifestyleDraft[sc.id] = val;
+        if (sc.id === "allergy_health" && val === 2) {
+          S.profileDraft.no_pets = true;
+          S.profileDraft.pets = false;
+          S.profileDraft.tolerances.pets = [1, 1];
+          S.lifestyleDraft.pet_attitude = 5;
+          notify("Đã tự bật ranh giới không ở cùng thú cưng theo thông tin dị ứng lông.");
+        } else if (sc.id === "allergy_health" && val === 4 && !S.profileDraft.smoking) {
+          S.profileDraft.no_smoking = true;
+          notify("Đã tự gợi ý ưu tiên ở cùng người không hút thuốc theo độ nhạy mùi.");
+        }
       }
       S.setupError = "";
+      const sy = window.scrollY;
       persistSetupDraft();
       render();
+      window.scrollTo({ top: sy, behavior: "instant" });
       return;
-    }
-    if (action === "adaptive-clear-scenario") {
-      const flow = currentAdaptiveFlow();
-      const card = flow[S.setupStep];
-      if (card?.scenarioId) delete S.lifestyleDraft[card.scenarioId];
-      persistSetupDraft();
-      render();
-      return;
-    }
-    if (action === "adaptive-skip") {
-      const flow = currentAdaptiveFlow();
-      const card = flow[S.setupStep];
-      if (card?.scenarioId) delete S.lifestyleDraft[card.scenarioId];
-      const after = currentAdaptiveFlow();
-      persistSetupDraft();
-      return changeSetupStep(Math.min(after.length - 1, S.setupStep + 1));
     }
     if (action === "adaptive-jump") {
       const setup = $<HTMLFormElement>("#setup-form");
       if (setup) copySetupFields(formValues(setup));
       const target = Number(kind);
-      const flow = currentAdaptiveFlow();
-      if (!Number.isInteger(target) || target < 0 || target >= flow.length) return;
+      if (!Number.isInteger(target) || target < 0 || target >= SETUP_CHAPTERS.length) return;
       return changeSetupStep(target);
     }
     if (action === "accept-all-habits") {
@@ -7785,38 +7888,47 @@ function formValues(form: HTMLFormElement): Record<string, string> {
 function copySetupFields(data: Record<string, string>) {
   const p = S.profileDraft;
   if (!p) return;
-  const card = currentAdaptiveFlow()[S.setupStep];
-  if (card?.kind === "basics") {
+  const chapter = SETUP_CHAPTERS[Math.max(0, Math.min(S.setupStep, SETUP_CHAPTERS.length - 1))];
+  if (chapter?.id === "basics") {
     Object.assign(p, {
       name: data.name ?? p.name,
       school: data.school ?? p.school,
       hometown: data.hometown ?? p.hometown,
-      area: data.area ?? p.area,
+      area: data.area || p.area,
       age: data.age ? Number(data.age) : p.age,
+      gender: data.gender ?? p.gender,
+      preferred_gender: data.preferred_gender ?? p.preferred_gender,
       budget_min: data.budget_min ? Number(data.budget_min) : p.budget_min,
       budget_max: data.budget_max ? Number(data.budget_max) : p.budget_max,
       move_days: data.move_days !== undefined && data.move_days !== "" ? Number(data.move_days) : p.move_days,
     });
-  } else if (card?.kind === "review") {
+  } else if (chapter?.id === "guests_pets") {
     Object.assign(p, {
-      gender: data.gender ?? p.gender,
-      preferred_gender: data.preferred_gender ?? p.preferred_gender,
-      bio: data.bio ?? p.bio,
       smoking: Boolean(data.smoking),
       no_smoking: Boolean(data.no_smoking),
       pets: Boolean(data.pets),
       no_pets: Boolean(data.no_pets),
+    });
+  } else if (chapter?.id === "review") {
+    Object.assign(p, {
+      gender: data.gender ?? p.gender,
+      preferred_gender: data.preferred_gender ?? p.preferred_gender,
+      bio: data.bio ?? p.bio,
       active: Boolean(data.active),
     });
   }
 }
 
 function changeSetupStep(step: number, error = "") {
-  S.setupStep = step;
+  const nextStep = Math.max(0, Math.min(step, SETUP_CHAPTERS.length - 1));
+  const changed = nextStep !== S.setupStep;
+  S.setupStep = nextStep;
   S.setupError = error;
   persistSetupDraft();
   render();
-  $("#setup-title")?.focus();
+  if (changed) {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
 }
 
 function invalidPreference(p: Profile) {
@@ -8153,10 +8265,9 @@ async function submit(form: HTMLFormElement) {
       if (await tryJoinPendingHouse()) return;
       const landing = afterAuthentication();
       await setPage(landing);
-      if (landing === "setup") $("#setup-title")?.focus();
       notify(
         reg
-          ? "Đăng ký thành công! Hoàn thiện hồ sơ để bắt đầu."
+          ? "Đăng ký thành công! Hoàn thiện hồ sơ để tìm bạn hợp nhịp."
           : "Đăng nhập thành công.",
       );
       return;
@@ -8165,33 +8276,47 @@ async function submit(form: HTMLFormElement) {
       if (S.busy || (S.me.profile.profile_complete && !S.setupRecheck)) return;
       copySetupFields(data);
       const p = S.profileDraft;
-      const flow = currentAdaptiveFlow();
-      const card = flow[S.setupStep];
-      const reviewIdx = flow.length - 1;
-      if (card?.kind === "basics" && (p.name.trim().length < 2 || p.budget_min > p.budget_max))
-        return changeSetupStep(S.setupStep, p.name.trim().length < 2
-          ? "Tên hiển thị cần có ít nhất 2 ký tự."
-          : "Ngân sách tối đa cần bằng hoặc lớn hơn mức tối thiểu.");
-      if (card?.kind === "habit_tolerance" && card.habitKey) {
-        const k = card.habitKey;
-        const tr = traits.find((t) => t.k === k)!;
-        if (!p.habits[k]) return changeSetupStep(S.setupStep, `Hãy chọn thói quen “${tr.name}” của bạn trước khi tiếp tục.`);
-        const [s, e] = p.tolerances[k];
-        if (!s || !e || s > e) return changeSetupStep(S.setupStep, `Hãy chọn khoảng bạn chấp nhận ở mục “${tr.name}”.`);
+      const chapterIdx = Math.max(0, Math.min(S.setupStep, SETUP_CHAPTERS.length - 1));
+      const chapter = SETUP_CHAPTERS[chapterIdx];
+      if (chapter.id === "basics") {
+        if (p.name.trim().length < 2) {
+          return changeSetupStep(chapterIdx, "Tên hiển thị cần có ít nhất 2 ký tự.");
+        }
+        if (!p.age || p.age < 18 || p.age > 80) {
+          return changeSetupStep(chapterIdx, "Vui lòng nhập tuổi từ 18 đến 80.");
+        }
+        if (p.budget_min > p.budget_max) {
+          return changeSetupStep(chapterIdx, "Ngân sách tối đa cần bằng hoặc lớn hơn mức tối thiểu.");
+        }
       }
-      if (card && card.kind !== "review") {
-        const afterFlow = currentAdaptiveFlow();
-        const curIdx = afterFlow.findIndex((c) => c.id === card.id);
-        const nextIdx = curIdx >= 0 ? Math.min(afterFlow.length - 1, curIdx + 1) : Math.min(afterFlow.length - 1, S.setupStep + 1);
-        return changeSetupStep(nextIdx);
+      const chapterHabits = currentAdaptiveFlow()
+        .filter((c) => chapter.codes.includes(c.groupCode) && c.kind === "habit_tolerance" && c.habitKey)
+        .map((c) => c.habitKey!);
+      for (const k of chapterHabits) {
+        const tr = traits.find((t) => t.k === k)!;
+        if (!p.habits[k]) {
+          return changeSetupStep(chapterIdx, `Hãy chọn “${tr.name}” của bạn trước khi tiếp tục.`);
+        }
+        const [s, e] = p.tolerances[k];
+        if (!s || !e || s > e) {
+          p.tolerances[k] = [Math.max(1, p.habits[k] - 1), Math.min(5, p.habits[k] + 1)];
+        }
+      }
+      if (chapter.id === "guests_pets" && ((p.smoking && p.no_smoking) || (p.pets && p.no_pets))) {
+        return changeSetupStep(chapterIdx, "Hãy kiểm tra các lựa chọn về hút thuốc và thú cưng đang mâu thuẫn.");
+      }
+      if (chapter.id !== "review") {
+        return changeSetupStep(Math.min(SETUP_CHAPTERS.length - 1, chapterIdx + 1));
       }
       const invalid = invalidPreference(p);
       if (invalid) {
-        const hIdx = flow.findIndex((c) => c.habitKey === invalid.k);
-        return changeSetupStep(hIdx >= 0 ? hIdx : 0, `${invalid.name}: hãy chọn khoảng mức bạn chấp nhận ở người ở cùng.`);
+        const card = currentAdaptiveFlow().find((c) => c.habitKey === invalid.k);
+        const hStep = card ? setupChapterIndexForCode(card.groupCode) : 1;
+        return changeSetupStep(hStep, `${invalid.name}: hãy chọn khoảng mức bạn chấp nhận ở người ở cùng.`);
       }
-      if ((p.smoking && p.no_smoking) || (p.pets && p.no_pets))
-        return changeSetupStep(reviewIdx, "Hãy kiểm tra các lựa chọn về hút thuốc và thú cưng đang mâu thuẫn.");
+      if ((p.smoking && p.no_smoking) || (p.pets && p.no_pets)) {
+        return changeSetupStep(3, "Hãy kiểm tra các lựa chọn về hút thuốc và thú cưng đang mâu thuẫn.");
+      }
       S.busy = true;
       S.setupError = "";
       render();
@@ -8203,7 +8328,7 @@ async function submit(form: HTMLFormElement) {
         await refreshMe();
         S.discover = null;
         S.recommendations = null;
-        notify(wasRecheck ? "Đã cập nhật hồ sơ và 12 chủ đề sống chung." : "Đã lưu hồ sơ. Bạn có thể bắt đầu khám phá.");
+        notify(wasRecheck ? "Đã cập nhật hồ sơ nếp sống." : "Đã lưu hồ sơ! Dưới đây là những bạn phù hợp nhất.");
         return navigate(wasRecheck ? "profile" : S.listingReturn ? afterAuthentication() : "discover");
       } catch (error) {
         S.setupError = error instanceof Error ? error.message : "Chưa lưu được hồ sơ.";
@@ -8746,7 +8871,16 @@ async function boot() {
     S.googleEnabled = (await providers).google;
     if (await tryJoinPendingHouse()) return;
     if (listingPage) await setPage(listingPage, false);
-    else await setPage(status === "linked" && S.me.profile.profile_complete ? "profile" : afterAuthentication(), false);
+    else {
+      const hashTarget = resolveHashPage(location.hash.slice(1));
+      const dest =
+        status === "linked" && S.me.profile.profile_complete
+          ? "profile"
+          : hashTarget && (S.me.profile.profile_complete || hashTarget === "setup" || hashTarget === "home" || hashTarget === "listings" || hashTarget === "pass-market")
+            ? hashTarget
+            : afterAuthentication();
+      await setPage(dest, false);
+    }
     history.replaceState(currentHistoryEntry(), "", buildPageUrl(S.page));
   } catch (e) {
     S.googleEnabled = (await providers).google;
@@ -8783,6 +8917,10 @@ document.addEventListener(
   (e) => {
     const details = e.target;
     if (!(details instanceof HTMLDetailsElement)) return;
+    if (details.hasAttribute("data-setup-budget-details")) {
+      setupExactBudgetOpen = details.open;
+      return;
+    }
     const vrangeKey = details.dataset.vrangeDetails as Habit | undefined;
     if (vrangeKey && traits.some((t) => t.k === vrangeKey)) {
       S.vrangeExpanded[vrangeKey] = details.open;
@@ -8822,8 +8960,7 @@ window.addEventListener("popstate", (e) => {
     render();
     return;
   }
-  const hashPage = location.hash.slice(1);
-  const hashTarget = S.me && hashPage && Object.hasOwn(titlemap, hashPage) ? (hashPage as Page) : null;
+  const hashTarget = S.me ? resolveHashPage(location.hash.slice(1)) : null;
   void setPage(page ?? hashTarget ?? (S.me && !S.me.profile.profile_complete ? "setup" : "home"), false);
 });
 boot();
